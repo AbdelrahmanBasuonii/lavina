@@ -65,6 +65,32 @@ const publicAssetUrl = value => value?.startsWith('/uploads/') && apiPublicUrl
   ? `${apiPublicUrl}${value}`
   : value;
 
+// ---------- input helpers ----------
+const cleanText = (max) => z.string().trim()
+  .transform(value => value.normalize('NFC').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, ''))
+  .pipe(z.string().max(max));
+const plainText = (max) => cleanText(max)
+  .refine(value => !value.includes('<') && !value.includes('>'), 'يحتوي النص على رموز غير مسموحة');
+const nameText = (max) => plainText(max)
+  .refine(value => /^[\p{L}\p{M}\s'.-]+$/u.test(value), 'يحتوي النص على رموز غير مسموحة');
+const phoneText = z.string().trim().min(8, 'رقم الهاتف غير صحيح')
+  .transform(value => value.replace(/[\s-]/g, ''))
+  .refine(value => /^\+?\d{8,15}$/.test(value), 'رقم الهاتف غير صحيح');
+const calendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'تاريخ الميلاد غير صالح')
+  .refine((value) => {
+    const [year, month, day] = value.split('-').map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+  }, 'تاريخ الميلاد غير صالح');
+const birthDate = calendarDate.refine((value) => value <= new Date().toISOString().slice(0, 10), 'تاريخ الميلاد غير صالح');
+const imageValue = z.string().refine((value) => {
+  if (/^\/uploads\/[^A-Za-z0-9._-]/.test(value)) return false;
+  if (/^\/uploads\/[A-Za-z0-9._-]+$/.test(value)) return true;
+  if (!/^https:\/\//.test(value)) return false;
+  try { return new URL(value).protocol === 'https:'; } catch { return false; }
+}, 'صيغة الصورة غير صالحة');
+const qs = (value, max) => typeof value === 'string' ? value.slice(0, max) : undefined;
+
 // ---------- helpers ----------
 const sign = (u) => jwt.sign({ id: u.id, role: u.role }, SECRET, { expiresIn: '7d', algorithm: 'HS256' });
 const publicUser = (user) => {
@@ -85,8 +111,9 @@ const validate = (schema) => (req, res, next) => {
   req.body = r.data; next();
 };
 const validId = (param) => (req, res, next) => {
-  if (!/^[1-9]\d*$/.test(req.params[param]))
-    return res.status(400).json({ error: 'معرّف غير صحيح' });
+  const value = req.params[param];
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) <= 0)
+    return res.status(400).json({ error: 'معرّف غير صالح' });
   next();
 };
 const shapeProduct = (p) => ({
@@ -172,22 +199,27 @@ const searchScore = (product, terms) => {
 
 // ---------- auth ----------
 const commonPasswords = new Set([
-  '12345678', 'password', 'password1', 'qwerty123', 'admin123', 'letmein1',
+  '12345678', '123456789', '1234567890', 'password', 'password1', 'qwertyui',
+  '11111111', '00000000', 'iloveyou', 'admin123', 'abc12345', 'letmein',
+  'welcome', 'monkey', 'dragon', 'football', 'baseball', 'qwerty123',
+  'loveme', 'sunshine', 'princess', 'starwars', 'passw0rd', 'zaq12wsx',
+  'qwerty1', '1q2w3e4r', '11223344', '87654321', 'lavina123', 'abcdefgh',
 ]);
 const registerSchema = z.object({
-  title: z.string().optional(),
-  first_name: z.string().min(1, 'الاسم الأول مطلوب'),
-  last_name: z.string().min(1, 'الاسم الأخير مطلوب'),
-  birth_date: z.string().optional(),
-  phone: z.string().trim().min(8, 'رقم الهاتف غير صحيح'),
-  email: z.string().trim().email('البريد الإلكتروني غير صحيح').transform(value => value.toLowerCase()),
-  password: z.string().min(8, 'كلمة المرور 8 أحرف على الأقل')
-    .refine(value => !commonPasswords.has(value.toLowerCase()), 'كلمة المرور ضعيفة'),
-  wedding_date: z.string().optional(),
+  title: nameText(20).optional(),
+  first_name: nameText(60).refine(value => value.length > 0, 'الاسم الأول مطلوب'),
+  last_name: nameText(60).refine(value => value.length > 0, 'الاسم الأخير مطلوب'),
+  birth_date: birthDate.optional(),
+  phone: phoneText,
+  email: z.string().trim().toLowerCase().max(254).email('البريد الإلكتروني غير صحيح'),
+  password: z.string().min(8, 'كلمة المرور 8 أحرف على الأقل').max(128)
+    .refine(value => !commonPasswords.has(value.toLowerCase()), 'كلمة المرور شائعة وسهلة التخمين، اختر كلمة أقوى'),
+  wedding_date: calendarDate.optional(),
   newsletter: z.boolean().optional(),
 }).superRefine((value, ctx) => {
-  if (value.phone === value.email) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['phone'], message: 'الهاتف والبريد الإلكتروني يجب ألا يتطابقا' });
+  const password = value.password.toLowerCase();
+  if (password === value.email.toLowerCase() || password === value.phone.toLowerCase()) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['password'], message: 'كلمة المرور شائعة وسهلة التخمين، اختر كلمة أقوى' });
   }
 });
 app.post('/api/auth/register', registerLimiter, validate(registerSchema), (req, res) => {
@@ -201,8 +233,8 @@ app.post('/api/auth/register', registerLimiter, validate(registerSchema), (req, 
   res.status(201).json({ token: sign(user), user: publicUser(user) });
 });
 app.post('/api/auth/login', loginLimiter, validate(z.object({
-  email: z.string().trim().email().transform(value => value.toLowerCase()),
-  password: z.string(),
+  email: z.string().trim().toLowerCase().max(254).email('البريد الإلكتروني غير صحيح'),
+  password: z.string().max(128),
 })), (req, res) => {
   const user = db.prepare('SELECT * FROM users WHERE lower(email)=?').get(req.body.email);
   if (!user || !bcrypt.compareSync(req.body.password, user.password_hash))
@@ -241,8 +273,8 @@ app.get('/api/me', auth, (req, res) =>
   res.json(publicUser(db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id))));
 app.put('/api/me', auth,
   validate(z.object({
-    phone: z.string().trim().min(8, 'رقم الهاتف غير صحيح'),
-    birth_date: z.string().nullable().optional(),
+    phone: phoneText,
+    birth_date: birthDate.nullable().optional(),
   })),
   (req, res) => {
     db.prepare('UPDATE users SET phone=?, birth_date=? WHERE id=?')
@@ -257,7 +289,21 @@ app.get('/api/categories', (_req, res) =>
   res.json(db.prepare('SELECT * FROM categories ORDER BY sort').all()));
 
 app.get('/api/products', (req, res) => {
-  const { category, type, q, sort, best, isNew, sale, limit = 40 } = req.query;
+  if ((req.query.category != null && typeof req.query.category !== 'string')
+    || (req.query.type != null && typeof req.query.type !== 'string')
+    || (req.query.sort != null && typeof req.query.sort !== 'string')
+    || (typeof req.query.category === 'string' && req.query.category.length > 50)
+    || (typeof req.query.type === 'string' && req.query.type.length > 50)
+    || (typeof req.query.sort === 'string' && req.query.sort.length > 50))
+    return res.status(400).json({ error: 'معرّف غير صالح' });
+  const category = qs(req.query.category, 50);
+  const type = qs(req.query.type, 50);
+  const q = qs(req.query.q, 100);
+  const sort = qs(req.query.sort, 50);
+  const best = req.query.best;
+  const isNew = req.query.isNew;
+  const sale = req.query.sale;
+  const limit = req.query.limit || 40;
   const where = ['p.is_active=1'], args = [];
   const searchTerms = typeof q === 'string' ? normalizeSearch(q).split(/\s+/).filter(Boolean) : [];
   if (category) { where.push('c.slug=?'); args.push(category); }
@@ -296,7 +342,7 @@ app.get('/api/products/:id/reviews', validId('id'), (req, res) =>
     FROM reviews r JOIN users u ON u.id=r.user_id
     WHERE r.product_id=? AND r.is_approved=1 ORDER BY r.id DESC`).all(req.params.id)));
 app.post('/api/products/:id/reviews', validId('id'), auth,
-  validate(z.object({ rating: z.number().int().min(1).max(5), comment: z.string().max(1000).optional() })),
+  validate(z.object({ rating: z.number().int().min(1).max(5), comment: plainText(1000).optional() })),
   (req, res) => {
     db.prepare(`INSERT INTO reviews (product_id,user_id,rating,comment) VALUES (?,?,?,?)
       ON CONFLICT(product_id,user_id) DO UPDATE SET rating=excluded.rating, comment=excluded.comment`)
@@ -320,7 +366,7 @@ app.delete('/api/wishlist/:productId', validId('productId'), auth, (req, res) =>
 // ---------- orders (cart lives on the client; prices are re-read on the server) ----------
 const orderSchema = z.object({
   items: z.array(z.object({ product_id: z.number().int(), quantity: z.number().int().min(1).max(10) })).min(1).max(50),
-  governorate: z.string().trim().min(1), city: z.string().trim().min(1), street: z.string().trim().min(1), phone: z.string().trim().min(8),
+  governorate: plainText(100).refine(value => value.length > 0, 'المحافظة مطلوبة'), city: plainText(100).refine(value => value.length > 0, 'المدينة مطلوبة'), street: plainText(200).refine(value => value.length > 0, 'العنوان مطلوب'), phone: phoneText,
   payment_method: z.enum(['fawry', 'instapay', 'cod']),
 });
 app.post('/api/orders', auth, validate(orderSchema), (req, res) => {
@@ -398,11 +444,13 @@ app.patch('/api/admin/orders/:id', validId('id'), auth, adminOnly,
   });
 
 const productSchema = z.object({
-  sku: z.string().min(1), name: z.string().min(1), name_en: z.string().optional(), description: z.string().min(1),
+  sku: z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9._-]+$/),
+  name: plainText(150).refine(value => value.length > 0, 'اسم المنتج مطلوب'), name_en: plainText(150).optional(), description: cleanText(5000).refine(value => value.length > 0, 'الوصف مطلوب'),
   category_id: z.number().int(), item_type: z.enum(['ring', 'necklace', 'bracelet', 'earring', 'set', 'other']),
-  karat: z.number().int().nullable().optional(), weight_g: z.number().nullable().optional(),
-  price: z.number().positive(), discount_percent: z.number().int().min(0).max(90).default(0),
-  stock: z.number().int().min(0).default(0), images: z.array(z.string()).default([]),
+  karat: z.number().int().min(1).max(24).nullable().optional(),
+  weight_g: z.number().positive().max(100000).nullable().optional(),
+  price: z.number().positive().max(10000000), discount_percent: z.number().int().min(0).max(90).default(0),
+  stock: z.number().int().min(0).default(0), images: z.array(imageValue).max(10).default([]),
   is_best_seller: z.boolean().default(false), is_new: z.boolean().default(false),
   is_active: z.boolean().default(true),
 });
@@ -450,10 +498,15 @@ app.post('/api/admin/uploads', auth, adminOnly, async (req, res) => {
 });
 
 const storeSchema = z.object({
-  name: z.string().min(1), address: z.string().min(1), phone: z.string().optional(),
-  location_url: z.string().url().or(z.literal('')).optional(),
-  images: z.array(z.string()).default([]),
-  opening_hours: z.record(z.string(), z.string()).default({}),
+  name: plainText(150).refine(value => value.length > 0, 'اسم المتجر مطلوب'), address: plainText(300).refine(value => value.length > 0, 'العنوان مطلوب'), phone: phoneText.optional().or(z.literal('')),
+  location_url: z.string().trim().or(z.literal('')).optional()
+    .refine((value) => {
+      if (!value) return true;
+      try { return ['http:', 'https:'].includes(new URL(value).protocol); } catch { return false; }
+    }, 'رابط غير صالح'),
+  images: z.array(imageValue).max(10).default([]),
+  opening_hours: z.record(z.string().max(30), plainText(60).or(z.literal('')))
+    .refine(value => Object.keys(value).length <= 14, 'عدد مفاتيح المواعيد غير صالح').default({}),
 });
 const shapeStore = store => ({
   ...store,
