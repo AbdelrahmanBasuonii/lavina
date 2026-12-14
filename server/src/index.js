@@ -22,7 +22,16 @@ if (process.env.NODE_ENV === 'production') {
   if (!process.env.API_PUBLIC_URL && !process.env.RENDER_EXTERNAL_URL && !process.env.RAILWAY_PUBLIC_DOMAIN) missingConfig.push('API_PUBLIC_URL');
   if (missingConfig.length) throw new Error(`Missing production configuration: ${missingConfig.join(', ')}`);
 }
-const SECRET = process.env.JWT_SECRET || 'dev-secret';
+const configuredSecret = process.env.JWT_SECRET;
+const SECRET = process.env.NODE_ENV === 'production'
+  ? configuredSecret
+  : configuredSecret && configuredSecret.length >= 32
+    ? configuredSecret
+    : randomBytes(48).toString('hex');
+if (process.env.NODE_ENV !== 'production' && (!configuredSecret || configuredSecret.length < 32)) {
+  console.warn('JWT_SECRET غير مضبوط أو قصير؛ رموز الدخول ستصبح غير صالحة بعد إعادة التشغيل، اضبط JWT_SECRET في server/.env');
+}
+const googleClient = new OAuth2Client();
 app.use(cors({
   origin: (origin, callback) => {
     if (!origin || !allowedOrigins.length || allowedOrigins.includes(origin)) return callback(null, true);
@@ -41,11 +50,11 @@ const publicAssetUrl = value => value?.startsWith('/uploads/') && apiPublicUrl
   : value;
 
 // ---------- helpers ----------
-const sign = (u) => jwt.sign({ id: u.id, role: u.role }, SECRET, { expiresIn: '7d' });
+const sign = (u) => jwt.sign({ id: u.id, role: u.role }, SECRET, { expiresIn: '7d', algorithm: 'HS256' });
 const publicUser = ({ password_hash, ...u }) => u;
 const auth = (req, res, next) => {
   const h = req.headers.authorization?.split(' ')[1];
-  try { req.user = jwt.verify(h, SECRET); next(); }
+  try { req.user = jwt.verify(h, SECRET, { algorithms: ['HS256'] }); next(); }
   catch { res.status(401).json({ error: 'سجّل الدخول للمتابعة' }); }
 };
 const adminOnly = (req, res, next) =>
