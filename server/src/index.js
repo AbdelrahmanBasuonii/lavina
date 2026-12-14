@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db } from './db.js';
 import { encryptField, encryptFields, decryptFields } from './crypto.js';
-import { getCurrentGoldPrices, recalcFormulaProducts } from './pricing.js';
+import { computePrice, getCurrentGoldPrices, recalcFormulaProducts } from './pricing.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -124,7 +124,15 @@ const validId = (param) => (req, res, next) => {
     return res.status(400).json({ error: 'معرّف غير صالح' });
   next();
 };
-const shapeProduct = (p) => ({
+const shapeProduct = (p) => {
+  const { pricing_mode, making_type, making_value, ...publicProduct } = p;
+  return {
+    ...publicProduct,
+    images: JSON.parse(p.images).map(publicAssetUrl),
+    final_price: Math.round(p.price * (100 - p.discount_percent)) / 100,
+  };
+};
+const shapeAdminProduct = (p) => ({
   ...p,
   images: JSON.parse(p.images).map(publicAssetUrl),
   final_price: Math.round(p.price * (100 - p.discount_percent)) / 100,
@@ -510,25 +518,53 @@ const productSchema = z.object({
   category_id: z.number().int(), item_type: z.enum(['ring', 'necklace', 'bracelet', 'earring', 'set', 'other']),
   karat: z.number().int().min(1).max(24).nullable().optional(),
   weight_g: z.number().positive().max(100000).nullable().optional(),
-  price: z.number().positive().max(10000000), discount_percent: z.number().int().min(0).max(90).default(0),
-  stock: z.number().int().min(0).default(0), images: z.array(imageValue).max(10).default([]),
+  price: z.number().positive().max(10000000).optional(), discount_percent: z.number().int().min(0).max(90).default(0),
+  stock: z.number().int().min(0).default(0), images: z.array(imageValue).max(3).default([]),
   is_best_seller: z.boolean().default(false), is_new: z.boolean().default(false),
   is_active: z.boolean().default(true),
+  product_kind: z.enum(['jewelry', 'ingot', 'coin']).default('jewelry'),
+  pricing_mode: z.enum(['manual', 'formula']).default('manual'),
+  making_type: z.enum(['per_gram', 'fixed']).default('per_gram'),
+  making_value: z.number().min(0).max(1000000).default(0),
+}).superRefine((value, ctx) => {
+  if (value.pricing_mode === 'manual' && value.price === undefined) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['price'], message: 'السعر مطلوب' });
+  }
+  if (value.pricing_mode === 'formula' && value.product_kind === 'ingot') {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['pricing_mode'], message: 'السبائك تُسعَّر يدويًا فقط' });
+  }
+  if (value.pricing_mode === 'formula' && (![18, 21, 24].includes(value.karat) || !value.weight_g || value.weight_g <= 0)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['karat'], message: 'التسعير بالمعادلة يتطلب عيارًا (18 أو 21 أو 24) ووزنًا' });
+  }
 });
 app.get('/api/admin/products', auth, adminOnly, (_req, res) =>
-  res.json(db.prepare(`${PRODUCT_SELECT} ORDER BY p.id DESC`).all().map(shapeProduct)));
+  res.json(db.prepare(`${PRODUCT_SELECT} ORDER BY p.id DESC`).all().map(shapeAdminProduct)));
 app.post('/api/admin/products', auth, staffOnly, validate(productSchema), (req, res) => {
   const b = req.body;
-  const i = db.prepare(`INSERT INTO products (sku,name,name_en,description,category_id,item_type,karat,weight_g,price,discount_percent,stock,images,is_best_seller,is_new,is_active)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(b.sku, b.name, b.name_en ?? null, b.description, b.category_id, b.item_type,
-    b.karat ?? null, b.weight_g ?? null, b.price, b.discount_percent, b.stock, JSON.stringify(b.images), +b.is_best_seller, +b.is_new, +b.is_active);
+  let price = b.price;
+  if (b.pricing_mode === 'formula') {
+    const gold = getCurrentGoldPrices()[b.karat];
+    if (!gold) return res.status(409).json({ error: 'سعر الدهب غير محدد لهذا العيار' });
+    price = computePrice(b, gold.price_per_gram);
+  }
+  const i = db.prepare(`INSERT INTO products (sku,name,name_en,description,category_id,item_type,karat,weight_g,price,discount_percent,stock,images,is_best_seller,is_new,is_active,product_kind,pricing_mode,making_type,making_value)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(b.sku, b.name, b.name_en ?? null, b.description, b.category_id, b.item_type,
+    b.karat ?? null, b.weight_g ?? null, price, b.discount_percent, b.stock, JSON.stringify(b.images), +b.is_best_seller, +b.is_new, +b.is_active,
+    b.product_kind, b.pricing_mode, b.making_type, b.making_value);
   res.status(201).json({ id: i.lastInsertRowid });
 });
 app.put('/api/admin/products/:id', validId('id'), auth, adminOnly, validate(productSchema), (req, res) => {
   const b = req.body;
-  const result = db.prepare(`UPDATE products SET sku=?,name=?,name_en=?,description=?,category_id=?,item_type=?,karat=?,weight_g=?,price=?,discount_percent=?,stock=?,images=?,is_best_seller=?,is_new=?,is_active=? WHERE id=?`)
+  let price = b.price;
+  if (b.pricing_mode === 'formula') {
+    const gold = getCurrentGoldPrices()[b.karat];
+    if (!gold) return res.status(409).json({ error: 'سعر الدهب غير محدد لهذا العيار' });
+    price = computePrice(b, gold.price_per_gram);
+  }
+  const result = db.prepare(`UPDATE products SET sku=?,name=?,name_en=?,description=?,category_id=?,item_type=?,karat=?,weight_g=?,price=?,discount_percent=?,stock=?,images=?,is_best_seller=?,is_new=?,is_active=?,product_kind=?,pricing_mode=?,making_type=?,making_value=? WHERE id=?`)
     .run(b.sku, b.name, b.name_en ?? null, b.description, b.category_id, b.item_type, b.karat ?? null, b.weight_g ?? null,
-      b.price, b.discount_percent, b.stock, JSON.stringify(b.images), +b.is_best_seller, +b.is_new, +b.is_active, req.params.id);
+      price, b.discount_percent, b.stock, JSON.stringify(b.images), +b.is_best_seller, +b.is_new, +b.is_active,
+      b.product_kind, b.pricing_mode, b.making_type, b.making_value, req.params.id);
   if (!result.changes) return res.status(404).json({ error: 'المنتج غير موجود' });
   res.json({ ok: true });
 });
