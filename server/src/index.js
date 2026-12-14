@@ -103,8 +103,15 @@ const auth = (req, res, next) => {
   try { req.user = jwt.verify(h, SECRET, { algorithms: ['HS256'] }); next(); }
   catch { res.status(401).json({ error: 'سجّل الدخول للمتابعة' }); }
 };
-const adminOnly = (req, res, next) =>
-  req.user.role === 'admin' ? next() : res.status(403).json({ error: 'غير مصرح' });
+const dbUserRole = (req, res, next, allowedRoles) => {
+  const user = db.prepare('SELECT role FROM users WHERE id=?').get(req.user.id);
+  if (!user) return res.status(401).json({ error: 'سجّل الدخول للمتابعة' });
+  if (!allowedRoles.includes(user.role)) return res.status(403).json({ error: 'غير مصرح' });
+  req.user.role = user.role;
+  next();
+};
+const adminOnly = (req, res, next) => dbUserRole(req, res, next, ['admin']);
+const staffOnly = (req, res, next) => dbUserRole(req, res, next, ['admin', 'sub_admin']);
 const validate = (schema) => (req, res, next) => {
   const r = schema.safeParse(req.body);
   if (!r.success) return res.status(400).json({ error: r.error.issues[0].message });
@@ -409,7 +416,7 @@ app.get('/api/orders', auth, (req, res) => {
 });
 
 // ---------- admin ----------
-app.get('/api/admin/orders', auth, adminOnly, (_req, res) => {
+app.get('/api/admin/orders', auth, staffOnly, (_req, res) => {
   const orders = db.prepare(`SELECT o.*, u.first_name, u.last_name, u.email
     FROM orders o JOIN users u ON u.id=o.user_id ORDER BY o.id DESC`).all();
   const items = db.prepare(`SELECT oi.*, p.sku, p.karat, p.weight_g, p.images
@@ -422,7 +429,7 @@ app.get('/api/admin/orders', auth, adminOnly, (_req, res) => {
     })),
   })));
 });
-app.patch('/api/admin/orders/:id', validId('id'), auth, adminOnly,
+app.patch('/api/admin/orders/:id', validId('id'), auth, staffOnly,
   validate(z.object({ status: z.enum(['confirmed', 'shipped', 'delivered', 'cancelled', 'returned']) })),
   (req, res) => {
     const order = db.prepare('SELECT id,status FROM orders WHERE id=?').get(req.params.id);
@@ -456,7 +463,7 @@ const productSchema = z.object({
 });
 app.get('/api/admin/products', auth, adminOnly, (_req, res) =>
   res.json(db.prepare(`${PRODUCT_SELECT} ORDER BY p.id DESC`).all().map(shapeProduct)));
-app.post('/api/admin/products', auth, adminOnly, validate(productSchema), (req, res) => {
+app.post('/api/admin/products', auth, staffOnly, validate(productSchema), (req, res) => {
   const b = req.body;
   const i = db.prepare(`INSERT INTO products (sku,name,name_en,description,category_id,item_type,karat,weight_g,price,discount_percent,stock,images,is_best_seller,is_new,is_active)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(b.sku, b.name, b.name_en ?? null, b.description, b.category_id, b.item_type,
@@ -477,7 +484,7 @@ app.delete('/api/admin/products/:id', validId('id'), auth, adminOnly, (req, res)
   res.json({ ok: true });
 });
 
-app.post('/api/admin/uploads', auth, adminOnly, async (req, res) => {
+app.post('/api/admin/uploads', auth, staffOnly, async (req, res) => {
   const match = typeof req.body.data === 'string'
     ? req.body.data.match(/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/)
     : null;
