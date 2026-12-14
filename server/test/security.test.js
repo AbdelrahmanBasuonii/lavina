@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 
 const serverDir = path.resolve(import.meta.dirname, '..');
@@ -14,12 +15,14 @@ const uploadsDir = path.join(tempDir, 'uploads');
 const adminEmail = 'admin@lavina.test';
 const adminPassword = 'StrongAdmin!2026';
 const jwtSecret = 'lavina-security-test-secret-at-least-32-characters';
+const encryptionKey = randomBytes(32).toString('base64');
 const env = {
   ...process.env,
   NODE_ENV: 'test',
   DATABASE_PATH: databasePath,
   UPLOADS_DIR: uploadsDir,
   JWT_SECRET: jwtSecret,
+  ENCRYPTION_KEY: encryptionKey,
   ADMIN_EMAIL: adminEmail,
   ADMIN_PASSWORD: adminPassword,
 };
