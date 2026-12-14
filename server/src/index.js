@@ -234,28 +234,33 @@ app.delete('/api/wishlist/:productId', auth, (req, res) => {
 
 // ---------- orders (cart lives on the client; prices are re-read on the server) ----------
 const orderSchema = z.object({
-  items: z.array(z.object({ product_id: z.number().int(), quantity: z.number().int().min(1).max(10) })).min(1),
+  items: z.array(z.object({ product_id: z.number().int(), quantity: z.number().int().min(1).max(10) })).min(1).max(50),
   governorate: z.string().trim().min(1), city: z.string().trim().min(1), street: z.string().trim().min(1), phone: z.string().trim().min(8),
   payment_method: z.enum(['fawry', 'instapay', 'cod']),
 });
 app.post('/api/orders', auth, validate(orderSchema), (req, res) => {
   const b = req.body;
   const tx = db.transaction(() => {
-    let subtotal = 0; const lines = [];
+    const mergedItems = new Map();
     for (const it of b.items) {
-      const p = db.prepare('SELECT * FROM products WHERE id=? AND is_active=1').get(it.product_id);
+      mergedItems.set(it.product_id, (mergedItems.get(it.product_id) || 0) + it.quantity);
+    }
+    let subtotal = 0; const lines = [];
+    for (const [productId, quantity] of mergedItems) {
+      const p = db.prepare('SELECT * FROM products WHERE id=? AND is_active=1').get(productId);
       if (!p) throw new Error('منتج غير متاح');
-      if (p.stock < it.quantity) throw new Error(`الكمية المطلوبة غير متوفرة: ${p.name}`);
+      if (p.stock < quantity) throw new Error(`الكمية المطلوبة غير متوفرة: ${p.name}`);
       const unit = Math.round(p.price * (100 - p.discount_percent)) / 100;
-      subtotal += unit * it.quantity;
-      lines.push({ p, unit, qty: it.quantity });
+      subtotal += unit * quantity;
+      lines.push({ p, unit, qty: quantity });
     }
     const o = db.prepare(`INSERT INTO orders (user_id,payment_method,subtotal,shipping,total,ship_governorate,ship_city,ship_street,ship_phone)
       VALUES (?,?,?,?,?,?,?,?,?)`).run(req.user.id, b.payment_method, subtotal, 0, subtotal, b.governorate, b.city, b.street, b.phone);
     for (const l of lines) {
       db.prepare('INSERT INTO order_items (order_id,product_id,name,unit_price,quantity) VALUES (?,?,?,?,?)')
         .run(o.lastInsertRowid, l.p.id, l.p.name, l.unit, l.qty);
-      db.prepare('UPDATE products SET stock=stock-? WHERE id=?').run(l.qty, l.p.id);
+      const result = db.prepare('UPDATE products SET stock=stock-? WHERE id=? AND stock>=?').run(l.qty, l.p.id, l.qty);
+      if (result.changes === 0) throw new Error(`الكمية المطلوبة غير متوفرة: ${l.p.name}`);
     }
     return { id: o.lastInsertRowid, total: subtotal };
   });
