@@ -164,7 +164,7 @@ const registerSchema = z.object({
   last_name: z.string().min(1, 'الاسم الأخير مطلوب'),
   birth_date: z.string().optional(),
   phone: z.string().min(8, 'رقم الهاتف غير صحيح'),
-  email: z.string().email('البريد الإلكتروني غير صحيح'),
+  email: z.string().trim().email('البريد الإلكتروني غير صحيح').transform(value => value.toLowerCase()),
   password: z.string().min(8, 'كلمة المرور 8 أحرف على الأقل'),
   wedding_date: z.string().optional(),
   newsletter: z.boolean().optional(),
@@ -179,7 +179,10 @@ app.post('/api/auth/register', registerLimiter, validate(registerSchema), (req, 
   const user = db.prepare('SELECT * FROM users WHERE id=?').get(info.lastInsertRowid);
   res.status(201).json({ token: sign(user), user: publicUser(user) });
 });
-app.post('/api/auth/login', loginLimiter, validate(z.object({ email: z.string().email(), password: z.string() })), (req, res) => {
+app.post('/api/auth/login', loginLimiter, validate(z.object({
+  email: z.string().trim().email().transform(value => value.toLowerCase()),
+  password: z.string(),
+})), (req, res) => {
   const user = db.prepare('SELECT * FROM users WHERE email=?').get(req.body.email);
   if (!user || !bcrypt.compareSync(req.body.password, user.password_hash))
     return res.status(401).json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة' });
@@ -195,13 +198,14 @@ app.post('/api/auth/google', googleLimiter, async (req, res) => {
     const payload = ticket.getPayload();
     if (!payload?.email || payload.email_verified !== true) throw new Error('Unverified Google email');
 
-    let user = db.prepare('SELECT * FROM users WHERE email=?').get(payload.email);
+    const googleEmail = payload.email.trim().toLowerCase();
+    let user = db.prepare('SELECT * FROM users WHERE lower(email)=?').get(googleEmail);
     if (!user) {
       const nameParts = (payload.name || '').trim().split(/\s+/);
       const firstName = payload.given_name || nameParts.shift() || 'Google';
       const lastName = payload.family_name || nameParts.join(' ');
       const result = db.prepare(`INSERT INTO users (first_name,last_name,phone,email,password_hash)
-        VALUES (?,?,?,?,?)`).run(firstName, lastName, '', payload.email,
+        VALUES (?,?,?,?,?)`).run(firstName, lastName, '', googleEmail,
         bcrypt.hashSync(randomBytes(32).toString('hex'), 10));
       user = db.prepare('SELECT * FROM users WHERE id=?').get(result.lastInsertRowid);
     }
