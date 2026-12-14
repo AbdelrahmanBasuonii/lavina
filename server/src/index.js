@@ -13,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db } from './db.js';
 import { encryptField, encryptFields, decryptFields } from './crypto.js';
+import { getCurrentGoldPrices, recalcFormulaProducts } from './pricing.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -416,6 +417,59 @@ app.get('/api/orders', auth, (req, res) => {
 });
 
 // ---------- admin ----------
+app.get('/api/admin/gold-prices', auth, adminOnly, (_req, res) => {
+  const currentRows = getCurrentGoldPrices();
+  const current = {
+    18: currentRows[18],
+    21: currentRows[21],
+    24: currentRows[24],
+  };
+  const history = db.prepare(`SELECT g.id,g.karat,g.price_per_gram,g.effective_at,
+      u.first_name AS updated_by
+    FROM gold_prices g LEFT JOIN users u ON u.id=g.created_by
+    ORDER BY g.effective_at DESC,g.id DESC LIMIT 100`).all();
+  res.json({ current, history });
+});
+
+const goldPricesSchema = z.object({
+  prices: z.object({
+    18: z.number().positive().max(1000000).optional(),
+    21: z.number().positive().max(1000000).optional(),
+    24: z.number().positive().max(1000000).optional(),
+  }).refine(value => Object.keys(value).length > 0, 'يجب تحديد عيار واحد على الأقل'),
+  confirm_large_change: z.boolean().optional(),
+});
+app.post('/api/admin/gold-prices', auth, adminOnly, validate(goldPricesSchema), (req, res) => {
+  const submitted = req.body.prices;
+  const confirmed = req.body.confirm_large_change === true;
+  const current = getCurrentGoldPrices();
+  const karats = [];
+  for (const karat of [18, 21, 24]) {
+    if (!Object.prototype.hasOwnProperty.call(submitted, karat)) continue;
+    const newPrice = submitted[String(karat)] ?? submitted[karat];
+    const existing = current[karat];
+    if (existing && !confirmed) {
+      const relative = Math.abs(newPrice - existing.price_per_gram) / existing.price_per_gram;
+      if (relative > 0.15)
+        return res.status(409).json({ error: 'التغيير في سعر الجرام كبير (أكثر من 15%)، أكّد التغيير للمتابعة' });
+    }
+    karats.push(karat);
+  }
+
+  const update = db.transaction(() => {
+    const insert = db.prepare(`INSERT INTO gold_prices (karat,price_per_gram,created_by)
+      VALUES (?,?,?)`);
+    for (const karat of karats) {
+      const newPrice = submitted[String(karat)] ?? submitted[karat];
+      insert.run(karat, newPrice, req.user.id);
+    }
+    const recalculated = recalcFormulaProducts(karats);
+    return recalculated;
+  });
+  const recalculated = update();
+  res.status(201).json({ ok: true, recalculated_products: recalculated });
+});
+
 app.get('/api/admin/orders', auth, staffOnly, (_req, res) => {
   const orders = db.prepare(`SELECT o.*, u.first_name, u.last_name, u.email
     FROM orders o JOIN users u ON u.id=o.user_id ORDER BY o.id DESC`).all();
