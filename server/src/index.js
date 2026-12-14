@@ -12,6 +12,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db } from './db.js';
+import { encryptField, encryptFields, decryptFields } from './crypto.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -66,7 +67,11 @@ const publicAssetUrl = value => value?.startsWith('/uploads/') && apiPublicUrl
 
 // ---------- helpers ----------
 const sign = (u) => jwt.sign({ id: u.id, role: u.role }, SECRET, { expiresIn: '7d', algorithm: 'HS256' });
-const publicUser = ({ password_hash, ...u }) => u;
+const publicUser = (user) => {
+  if (!user) return user;
+  const { password_hash, ...u } = user;
+  return decryptFields(u, ['phone', 'birth_date', 'wedding_date']);
+};
 const auth = (req, res, next) => {
   const h = req.headers.authorization?.split(' ')[1];
   try { req.user = jwt.verify(h, SECRET, { algorithms: ['HS256'] }); next(); }
@@ -187,11 +192,11 @@ const registerSchema = z.object({
 });
 app.post('/api/auth/register', registerLimiter, validate(registerSchema), (req, res) => {
   const b = req.body;
-  if (db.prepare('SELECT 1 FROM users WHERE lower(email)=? OR phone=?').get(b.email, b.phone))
-    return res.status(409).json({ error: 'البريد الإلكتروني أو رقم الهاتف مسجّل بالفعل' });
+  if (db.prepare('SELECT 1 FROM users WHERE lower(email)=?').get(b.email))
+    return res.status(409).json({ error: 'البريد الإلكتروني مسجّل بالفعل' });
   const info = db.prepare(`INSERT INTO users (title,first_name,last_name,birth_date,phone,email,password_hash,wedding_date,newsletter)
-    VALUES (?,?,?,?,?,?,?,?,?)`).run(b.title ?? null, b.first_name, b.last_name, b.birth_date ?? null, b.phone,
-    b.email, bcrypt.hashSync(b.password, 10), b.wedding_date ?? null, b.newsletter === false ? 0 : 1);
+    VALUES (?,?,?,?,?,?,?,?,?)`).run(b.title ?? null, b.first_name, b.last_name, encryptField(b.birth_date ?? null), encryptField(b.phone),
+    b.email, bcrypt.hashSync(b.password, 10), encryptField(b.wedding_date ?? null), b.newsletter === false ? 0 : 1);
   const user = db.prepare('SELECT * FROM users WHERE id=?').get(info.lastInsertRowid);
   res.status(201).json({ token: sign(user), user: publicUser(user) });
 });
@@ -227,7 +232,8 @@ app.post('/api/auth/google', googleLimiter, async (req, res) => {
     }
 
     res.json({ token: sign(user), user: publicUser(user) });
-  } catch {
+  } catch (error) {
+    if (error?.message === 'decryption failed') throw error;
     res.status(401).json({ error: 'فشل تسجيل الدخول بجوجل' });
   }
 });
@@ -240,7 +246,7 @@ app.put('/api/me', auth,
   })),
   (req, res) => {
     db.prepare('UPDATE users SET phone=?, birth_date=? WHERE id=?')
-      .run(req.body.phone, req.body.birth_date || null, req.user.id);
+      .run(encryptField(req.body.phone), encryptField(req.body.birth_date || null), req.user.id);
     const user = db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
     if (!user) return res.status(404).json({ error: 'الحساب غير موجود' });
     res.json(publicUser(user));
@@ -333,8 +339,10 @@ app.post('/api/orders', auth, validate(orderSchema), (req, res) => {
       subtotal += unit * quantity;
       lines.push({ p, unit, qty: quantity });
     }
+    const encryptedAddress = encryptFields(b, ['governorate', 'city', 'street', 'phone']);
     const o = db.prepare(`INSERT INTO orders (user_id,payment_method,subtotal,shipping,total,ship_governorate,ship_city,ship_street,ship_phone)
-      VALUES (?,?,?,?,?,?,?,?,?)`).run(req.user.id, b.payment_method, subtotal, 0, subtotal, b.governorate, b.city, b.street, b.phone);
+      VALUES (?,?,?,?,?,?,?,?,?)`).run(req.user.id, b.payment_method, subtotal, 0, subtotal,
+      encryptedAddress.governorate, encryptedAddress.city, encryptedAddress.street, encryptedAddress.phone);
     for (const l of lines) {
       db.prepare('INSERT INTO order_items (order_id,product_id,name,unit_price,quantity) VALUES (?,?,?,?,?)')
         .run(o.lastInsertRowid, l.p.id, l.p.name, l.unit, l.qty);
@@ -348,7 +356,10 @@ app.post('/api/orders', auth, validate(orderSchema), (req, res) => {
 app.get('/api/orders', auth, (req, res) => {
   const orders = db.prepare('SELECT * FROM orders WHERE user_id=? ORDER BY id DESC').all(req.user.id);
   const items = db.prepare('SELECT * FROM order_items WHERE order_id=?');
-  res.json(orders.map(o => ({ ...o, items: items.all(o.id) })));
+  res.json(orders.map(o => ({
+    ...decryptFields(o, ['ship_governorate', 'ship_city', 'ship_street', 'ship_phone']),
+    items: items.all(o.id),
+  })));
 });
 
 // ---------- admin ----------
@@ -358,7 +369,7 @@ app.get('/api/admin/orders', auth, adminOnly, (_req, res) => {
   const items = db.prepare(`SELECT oi.*, p.sku, p.karat, p.weight_g, p.images
     FROM order_items oi LEFT JOIN products p ON p.id=oi.product_id WHERE oi.order_id=?`);
   res.json(orders.map(order => ({
-    ...order,
+    ...decryptFields(order, ['ship_governorate', 'ship_city', 'ship_street', 'ship_phone']),
     items: items.all(order.id).map(item => ({
       ...item,
       images: item.images ? JSON.parse(item.images).map(publicAssetUrl) : [],
