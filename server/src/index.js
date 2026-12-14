@@ -1,11 +1,13 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
+import rateLimit from 'express-rate-limit';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { OAuth2Client } from 'google-auth-library';
 import { z } from 'zod';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db } from './db.js';
@@ -32,6 +34,16 @@ if (process.env.NODE_ENV !== 'production' && (!configuredSecret || configuredSec
   console.warn('JWT_SECRET غير مضبوط أو قصير؛ رموز الدخول ستصبح غير صالحة بعد إعادة التشغيل، اضبط JWT_SECRET في server/.env');
 }
 const googleClient = new OAuth2Client();
+// TRUST_PROXY is the proxy hop count (Render/Railway) used to identify real client IPs.
+app.set('trust proxy', Number(process.env.TRUST_PROXY ?? 1));
+const authLimiterOptions = {
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  handler: (_req, res) => res.status(429).json({ error: 'محاولات كثيرة، حاول مرة أخرى لاحقًا' }),
+};
+const loginLimiter = rateLimit({ ...authLimiterOptions, windowMs: 15 * 60 * 1000, max: 10, skipSuccessfulRequests: true });
+const registerLimiter = rateLimit({ ...authLimiterOptions, windowMs: 60 * 60 * 1000, max: 20 });
+const googleLimiter = rateLimit({ ...authLimiterOptions, windowMs: 15 * 60 * 1000, max: 30 });
 app.use(cors({
   origin: (origin, callback) => {
     if (!origin || !allowedOrigins.length || allowedOrigins.includes(origin)) return callback(null, true);
@@ -157,7 +169,7 @@ const registerSchema = z.object({
   wedding_date: z.string().optional(),
   newsletter: z.boolean().optional(),
 });
-app.post('/api/auth/register', validate(registerSchema), (req, res) => {
+app.post('/api/auth/register', registerLimiter, validate(registerSchema), (req, res) => {
   const b = req.body;
   if (db.prepare('SELECT 1 FROM users WHERE email=?').get(b.email))
     return res.status(409).json({ error: 'البريد الإلكتروني مسجّل بالفعل' });
@@ -167,14 +179,52 @@ app.post('/api/auth/register', validate(registerSchema), (req, res) => {
   const user = db.prepare('SELECT * FROM users WHERE id=?').get(info.lastInsertRowid);
   res.status(201).json({ token: sign(user), user: publicUser(user) });
 });
-app.post('/api/auth/login', validate(z.object({ email: z.string().email(), password: z.string() })), (req, res) => {
+app.post('/api/auth/login', loginLimiter, validate(z.object({ email: z.string().email(), password: z.string() })), (req, res) => {
   const user = db.prepare('SELECT * FROM users WHERE email=?').get(req.body.email);
   if (!user || !bcrypt.compareSync(req.body.password, user.password_hash))
     return res.status(401).json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة' });
   res.json({ token: sign(user), user: publicUser(user) });
 });
+app.post('/api/auth/google', googleLimiter, async (req, res) => {
+  try {
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    const credential = req.body?.credential;
+    if (!clientId || typeof credential !== 'string' || !credential) throw new Error('Invalid Google credential');
+
+    const ticket = await googleClient.verifyIdToken({ idToken: credential, audience: clientId });
+    const payload = ticket.getPayload();
+    if (!payload?.email || payload.email_verified !== true) throw new Error('Unverified Google email');
+
+    let user = db.prepare('SELECT * FROM users WHERE email=?').get(payload.email);
+    if (!user) {
+      const nameParts = (payload.name || '').trim().split(/\s+/);
+      const firstName = payload.given_name || nameParts.shift() || 'Google';
+      const lastName = payload.family_name || nameParts.join(' ');
+      const result = db.prepare(`INSERT INTO users (first_name,last_name,phone,email,password_hash)
+        VALUES (?,?,?,?,?)`).run(firstName, lastName, '', payload.email,
+        bcrypt.hashSync(randomBytes(32).toString('hex'), 10));
+      user = db.prepare('SELECT * FROM users WHERE id=?').get(result.lastInsertRowid);
+    }
+
+    res.json({ token: sign(user), user: publicUser(user) });
+  } catch {
+    res.status(401).json({ error: 'فشل تسجيل الدخول بجوجل' });
+  }
+});
 app.get('/api/me', auth, (req, res) =>
   res.json(publicUser(db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id))));
+app.put('/api/me', auth,
+  validate(z.object({
+    phone: z.string().trim().min(8, 'رقم الهاتف غير صحيح'),
+    birth_date: z.string().nullable().optional(),
+  })),
+  (req, res) => {
+    db.prepare('UPDATE users SET phone=?, birth_date=? WHERE id=?')
+      .run(req.body.phone, req.body.birth_date || null, req.user.id);
+    const user = db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
+    if (!user) return res.status(404).json({ error: 'الحساب غير موجود' });
+    res.json(publicUser(user));
+  });
 
 // ---------- catalog ----------
 app.get('/api/categories', (_req, res) =>
