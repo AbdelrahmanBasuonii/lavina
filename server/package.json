@@ -6,7 +6,8 @@
     "start": "node src/index.js",
     "seed": "node src/seed.js",
     "dev": "node --watch src/index.js",
-    "check-email-duplicates": "node scripts/check-email-duplicates.js"
+    "check-email-duplicates": "node scripts/check-email-duplicates.js",
+    "test": "node --test test/security.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
