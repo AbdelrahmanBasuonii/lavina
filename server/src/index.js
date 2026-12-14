@@ -490,4 +490,16 @@ app.delete('/api/admin/stores/:id', validId('id'), auth, adminOnly, (req, res) =
 });
 app.get('/api/stores', (_req, res) => res.json(db.prepare('SELECT * FROM stores').all().map(shapeStore)));
 
+app.use((_req, res) => res.status(404).json({ error: 'غير موجود' }));
+app.use((error, _req, res, next) => {
+  if (res.headersSent) return next(error);
+  if (error?.type === 'entity.parse.failed')
+    return res.status(400).json({ error: 'بيانات JSON غير صالحة' });
+  if (error?.message === 'Origin is not allowed by CORS')
+    return res.status(403).json({ error: 'غير مسموح' });
+  if (process.env.NODE_ENV !== 'test') console.error(error);
+  res.status(error?.status >= 400 && error?.status < 600 ? error.status : 500)
+    .json({ error: 'حدث خطأ في الخادم' });
+});
+
 app.listen(process.env.PORT || 4000, () => console.log('Lavina API on :' + (process.env.PORT || 4000)));
