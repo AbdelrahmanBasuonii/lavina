@@ -79,6 +79,11 @@ const validate = (schema) => (req, res, next) => {
   if (!r.success) return res.status(400).json({ error: r.error.issues[0].message });
   req.body = r.data; next();
 };
+const validId = (param) => (req, res, next) => {
+  if (!/^[1-9]\d*$/.test(req.params[param]))
+    return res.status(400).json({ error: 'معرّف غير صحيح' });
+  next();
+};
 const shapeProduct = (p) => ({
   ...p,
   images: JSON.parse(p.images).map(publicAssetUrl),
@@ -273,18 +278,18 @@ app.get('/api/products', (req, res) => {
   rows = rows.slice(0, pageSize);
   res.json(rows.map(shapeProduct));
 });
-app.get('/api/products/:id', (req, res) => {
+app.get('/api/products/:id', validId('id'), (req, res) => {
   const p = db.prepare(`${PRODUCT_SELECT} WHERE p.id=?`).get(req.params.id);
   if (!p) return res.status(404).json({ error: 'المنتج غير موجود' });
   res.json(shapeProduct(p));
 });
 
 // ---------- reviews ----------
-app.get('/api/products/:id/reviews', (req, res) =>
+app.get('/api/products/:id/reviews', validId('id'), (req, res) =>
   res.json(db.prepare(`SELECT r.id,r.rating,r.comment,r.created_at,u.first_name
     FROM reviews r JOIN users u ON u.id=r.user_id
     WHERE r.product_id=? AND r.is_approved=1 ORDER BY r.id DESC`).all(req.params.id)));
-app.post('/api/products/:id/reviews', auth,
+app.post('/api/products/:id/reviews', validId('id'), auth,
   validate(z.object({ rating: z.number().int().min(1).max(5), comment: z.string().max(1000).optional() })),
   (req, res) => {
     db.prepare(`INSERT INTO reviews (product_id,user_id,rating,comment) VALUES (?,?,?,?)
@@ -297,11 +302,11 @@ app.post('/api/products/:id/reviews', auth,
 app.get('/api/wishlist', auth, (req, res) =>
   res.json(db.prepare(`${PRODUCT_SELECT} JOIN wishlist w ON w.product_id=p.id WHERE w.user_id=?`)
     .all(req.user.id).map(shapeProduct)));
-app.put('/api/wishlist/:productId', auth, (req, res) => {
+app.put('/api/wishlist/:productId', validId('productId'), auth, (req, res) => {
   db.prepare('INSERT OR IGNORE INTO wishlist (user_id,product_id) VALUES (?,?)').run(req.user.id, req.params.productId);
   res.json({ ok: true });
 });
-app.delete('/api/wishlist/:productId', auth, (req, res) => {
+app.delete('/api/wishlist/:productId', validId('productId'), auth, (req, res) => {
   db.prepare('DELETE FROM wishlist WHERE user_id=? AND product_id=?').run(req.user.id, req.params.productId);
   res.json({ ok: true });
 });
@@ -360,7 +365,7 @@ app.get('/api/admin/orders', auth, adminOnly, (_req, res) => {
     })),
   })));
 });
-app.patch('/api/admin/orders/:id', auth, adminOnly,
+app.patch('/api/admin/orders/:id', validId('id'), auth, adminOnly,
   validate(z.object({ status: z.enum(['confirmed', 'shipped', 'delivered', 'cancelled', 'returned']) })),
   (req, res) => {
     const order = db.prepare('SELECT id,status FROM orders WHERE id=?').get(req.params.id);
@@ -399,15 +404,17 @@ app.post('/api/admin/products', auth, adminOnly, validate(productSchema), (req, 
     b.karat ?? null, b.weight_g ?? null, b.price, b.discount_percent, b.stock, JSON.stringify(b.images), +b.is_best_seller, +b.is_new, +b.is_active);
   res.status(201).json({ id: i.lastInsertRowid });
 });
-app.put('/api/admin/products/:id', auth, adminOnly, validate(productSchema), (req, res) => {
+app.put('/api/admin/products/:id', validId('id'), auth, adminOnly, validate(productSchema), (req, res) => {
   const b = req.body;
-  db.prepare(`UPDATE products SET sku=?,name=?,name_en=?,description=?,category_id=?,item_type=?,karat=?,weight_g=?,price=?,discount_percent=?,stock=?,images=?,is_best_seller=?,is_new=?,is_active=? WHERE id=?`)
+  const result = db.prepare(`UPDATE products SET sku=?,name=?,name_en=?,description=?,category_id=?,item_type=?,karat=?,weight_g=?,price=?,discount_percent=?,stock=?,images=?,is_best_seller=?,is_new=?,is_active=? WHERE id=?`)
     .run(b.sku, b.name, b.name_en ?? null, b.description, b.category_id, b.item_type, b.karat ?? null, b.weight_g ?? null,
       b.price, b.discount_percent, b.stock, JSON.stringify(b.images), +b.is_best_seller, +b.is_new, +b.is_active, req.params.id);
+  if (!result.changes) return res.status(404).json({ error: 'المنتج غير موجود' });
   res.json({ ok: true });
 });
-app.delete('/api/admin/products/:id', auth, adminOnly, (req, res) => {
-  db.prepare('UPDATE products SET is_active=0 WHERE id=?').run(req.params.id); // soft delete keeps order history valid
+app.delete('/api/admin/products/:id', validId('id'), auth, adminOnly, (req, res) => {
+  const result = db.prepare('UPDATE products SET is_active=0 WHERE id=?').run(req.params.id); // soft delete keeps order history valid
+  if (!result.changes) return res.status(404).json({ error: 'المنتج غير موجود' });
   res.json({ ok: true });
 });
 
@@ -447,14 +454,14 @@ app.get('/api/admin/reviews', auth, adminOnly, (_req, res) =>
   res.json(db.prepare(`SELECT r.*, u.first_name, u.last_name, p.name AS product_name, p.sku
     FROM reviews r JOIN users u ON u.id=r.user_id JOIN products p ON p.id=r.product_id
     ORDER BY r.id DESC`).all()));
-app.patch('/api/admin/reviews/:id', auth, adminOnly,
+app.patch('/api/admin/reviews/:id', validId('id'), auth, adminOnly,
   validate(z.object({ is_approved: z.boolean() })),
   (req, res) => {
     const result = db.prepare('UPDATE reviews SET is_approved=? WHERE id=?').run(+req.body.is_approved, req.params.id);
     if (!result.changes) return res.status(404).json({ error: 'التقييم غير موجود' });
     res.json({ ok: true });
   });
-app.delete('/api/admin/reviews/:id', auth, adminOnly, (req, res) => {
+app.delete('/api/admin/reviews/:id', validId('id'), auth, adminOnly, (req, res) => {
   const result = db.prepare('DELETE FROM reviews WHERE id=?').run(req.params.id);
   if (!result.changes) return res.status(404).json({ error: 'التقييم غير موجود' });
   res.json({ ok: true });
@@ -468,7 +475,7 @@ app.post('/api/admin/stores', auth, adminOnly, validate(storeSchema), (req, res)
     b.images[0] ?? '', b.location_url ?? '', JSON.stringify(b.opening_hours));
   res.status(201).json({ id: result.lastInsertRowid });
 });
-app.put('/api/admin/stores/:id', auth, adminOnly, validate(storeSchema), (req, res) => {
+app.put('/api/admin/stores/:id', validId('id'), auth, adminOnly, validate(storeSchema), (req, res) => {
   const b = req.body;
   const result = db.prepare(`UPDATE stores SET name=?,address=?,phone=?,images=?,image=?,location_url=?,opening_hours=?
     WHERE id=?`).run(b.name, b.address, b.phone ?? '', JSON.stringify(b.images), b.images[0] ?? '',
@@ -476,7 +483,7 @@ app.put('/api/admin/stores/:id', auth, adminOnly, validate(storeSchema), (req, r
   if (!result.changes) return res.status(404).json({ error: 'الفرع غير موجود' });
   res.json({ ok: true });
 });
-app.delete('/api/admin/stores/:id', auth, adminOnly, (req, res) => {
+app.delete('/api/admin/stores/:id', validId('id'), auth, adminOnly, (req, res) => {
   const result = db.prepare('DELETE FROM stores WHERE id=?').run(req.params.id);
   if (!result.changes) return res.status(404).json({ error: 'الفرع غير موجود' });
   res.json({ ok: true });
