@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   wedding_date  TEXT,                       -- اختياري
   newsletter    INTEGER NOT NULL DEFAULT 1,
-  role          TEXT NOT NULL DEFAULT 'customer' CHECK (role IN ('customer','admin')),
+  role          TEXT NOT NULL DEFAULT 'customer' CHECK (role IN ('customer','admin','sub_admin')),
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -107,3 +107,12 @@ CREATE TABLE IF NOT EXISTS stores (
   location_url  TEXT,
   opening_hours TEXT NOT NULL DEFAULT '{}'
 );
+
+CREATE TABLE IF NOT EXISTS gold_prices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  karat INTEGER NOT NULL CHECK (karat IN (18,21,24)),
+  price_per_gram REAL NOT NULL CHECK (price_per_gram > 0),
+  effective_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_by INTEGER REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_gold_prices_karat_time ON gold_prices(karat, effective_at DESC, id DESC);
