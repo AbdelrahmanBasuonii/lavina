@@ -161,21 +161,29 @@ const searchScore = (product, terms) => {
 };
 
 // ---------- auth ----------
+const commonPasswords = new Set([
+  '12345678', 'password', 'password1', 'qwerty123', 'admin123', 'letmein1',
+]);
 const registerSchema = z.object({
   title: z.string().optional(),
   first_name: z.string().min(1, 'الاسم الأول مطلوب'),
   last_name: z.string().min(1, 'الاسم الأخير مطلوب'),
   birth_date: z.string().optional(),
-  phone: z.string().min(8, 'رقم الهاتف غير صحيح'),
+  phone: z.string().trim().min(8, 'رقم الهاتف غير صحيح'),
   email: z.string().trim().email('البريد الإلكتروني غير صحيح').transform(value => value.toLowerCase()),
-  password: z.string().min(8, 'كلمة المرور 8 أحرف على الأقل'),
+  password: z.string().min(8, 'كلمة المرور 8 أحرف على الأقل')
+    .refine(value => !commonPasswords.has(value.toLowerCase()), 'كلمة المرور ضعيفة'),
   wedding_date: z.string().optional(),
   newsletter: z.boolean().optional(),
+}).superRefine((value, ctx) => {
+  if (value.phone === value.email) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['phone'], message: 'الهاتف والبريد الإلكتروني يجب ألا يتطابقا' });
+  }
 });
 app.post('/api/auth/register', registerLimiter, validate(registerSchema), (req, res) => {
   const b = req.body;
-  if (db.prepare('SELECT 1 FROM users WHERE email=?').get(b.email))
-    return res.status(409).json({ error: 'البريد الإلكتروني مسجّل بالفعل' });
+  if (db.prepare('SELECT 1 FROM users WHERE lower(email)=? OR phone=?').get(b.email, b.phone))
+    return res.status(409).json({ error: 'البريد الإلكتروني أو رقم الهاتف مسجّل بالفعل' });
   const info = db.prepare(`INSERT INTO users (title,first_name,last_name,birth_date,phone,email,password_hash,wedding_date,newsletter)
     VALUES (?,?,?,?,?,?,?,?,?)`).run(b.title ?? null, b.first_name, b.last_name, b.birth_date ?? null, b.phone,
     b.email, bcrypt.hashSync(b.password, 10), b.wedding_date ?? null, b.newsletter === false ? 0 : 1);
@@ -186,7 +194,7 @@ app.post('/api/auth/login', loginLimiter, validate(z.object({
   email: z.string().trim().email().transform(value => value.toLowerCase()),
   password: z.string(),
 })), (req, res) => {
-  const user = db.prepare('SELECT * FROM users WHERE email=?').get(req.body.email);
+  const user = db.prepare('SELECT * FROM users WHERE lower(email)=?').get(req.body.email);
   if (!user || !bcrypt.compareSync(req.body.password, user.password_hash))
     return res.status(401).json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة' });
   res.json({ token: sign(user), user: publicUser(user) });
