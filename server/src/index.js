@@ -138,11 +138,8 @@ const shapeAdminProduct = (p) => ({
   final_price: Math.round(p.price * (100 - p.discount_percent)) / 100,
 });
 app.get('/health', (_req, res) => res.json({ status: 'ok' }));
-// rating aggregates computed from reviews
 const PRODUCT_SELECT = `
-  SELECT p.*, c.slug AS category_slug, c.name_ar AS category_name, c.name_en AS category_name_en,
-    COALESCE((SELECT ROUND(AVG(rating),1) FROM reviews r WHERE r.product_id=p.id AND r.is_approved=1),0) AS rating_avg,
-    (SELECT COUNT(*) FROM reviews r WHERE r.product_id=p.id AND r.is_approved=1) AS rating_count
+  SELECT p.*, c.slug AS category_slug, c.name_ar AS category_name, c.name_en AS category_name_en
   FROM products p JOIN categories c ON c.id=p.category_id`;
 
 const normalizeSearch = (value) => value
@@ -351,20 +348,6 @@ app.get('/api/products/:id', validId('id'), (req, res) => {
   if (!p) return res.status(404).json({ error: 'المنتج غير موجود' });
   res.json(shapeProduct(p));
 });
-
-// ---------- reviews ----------
-app.get('/api/products/:id/reviews', validId('id'), (req, res) =>
-  res.json(db.prepare(`SELECT r.id,r.rating,r.comment,r.created_at,u.first_name
-    FROM reviews r JOIN users u ON u.id=r.user_id
-    WHERE r.product_id=? AND r.is_approved=1 ORDER BY r.id DESC`).all(req.params.id)));
-app.post('/api/products/:id/reviews', validId('id'), auth,
-  validate(z.object({ rating: z.number().int().min(1).max(5), comment: plainText(1000).optional() })),
-  (req, res) => {
-    db.prepare(`INSERT INTO reviews (product_id,user_id,rating,comment) VALUES (?,?,?,?)
-      ON CONFLICT(product_id,user_id) DO UPDATE SET rating=excluded.rating, comment=excluded.comment`)
-      .run(req.params.id, req.user.id, req.body.rating, req.body.comment ?? null);
-    res.status(201).json({ ok: true });
-  });
 
 // ---------- wishlist ----------
 app.get('/api/wishlist', auth, (req, res) =>
@@ -610,22 +593,6 @@ const shapeStore = store => ({
   images: JSON.parse(store.images || '[]').map(publicAssetUrl),
   image: publicAssetUrl(store.image),
   opening_hours: JSON.parse(store.opening_hours || '{}'),
-});
-app.get('/api/admin/reviews', auth, adminOnly, (_req, res) =>
-  res.json(db.prepare(`SELECT r.*, u.first_name, u.last_name, p.name AS product_name, p.sku
-    FROM reviews r JOIN users u ON u.id=r.user_id JOIN products p ON p.id=r.product_id
-    ORDER BY r.id DESC`).all()));
-app.patch('/api/admin/reviews/:id', validId('id'), auth, adminOnly,
-  validate(z.object({ is_approved: z.boolean() })),
-  (req, res) => {
-    const result = db.prepare('UPDATE reviews SET is_approved=? WHERE id=?').run(+req.body.is_approved, req.params.id);
-    if (!result.changes) return res.status(404).json({ error: 'التقييم غير موجود' });
-    res.json({ ok: true });
-  });
-app.delete('/api/admin/reviews/:id', validId('id'), auth, adminOnly, (req, res) => {
-  const result = db.prepare('DELETE FROM reviews WHERE id=?').run(req.params.id);
-  if (!result.changes) return res.status(404).json({ error: 'التقييم غير موجود' });
-  res.json({ ok: true });
 });
 app.get('/api/admin/stores', auth, adminOnly, (_req, res) =>
   res.json(db.prepare('SELECT * FROM stores ORDER BY id').all().map(shapeStore)));

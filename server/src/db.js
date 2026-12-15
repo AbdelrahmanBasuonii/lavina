@@ -17,7 +17,6 @@ const ensureColumn = (table, column, definition) => {
   }
 };
 
-ensureColumn('reviews', 'is_approved', 'INTEGER NOT NULL DEFAULT 1');
 ensureColumn('products', 'product_kind', "TEXT NOT NULL DEFAULT 'jewelry' CHECK (product_kind IN ('jewelry','ingot','coin'))");
 ensureColumn('products', 'pricing_mode', "TEXT NOT NULL DEFAULT 'manual' CHECK (pricing_mode IN ('manual','formula'))");
 ensureColumn('products', 'making_type', "TEXT NOT NULL DEFAULT 'per_gram' CHECK (making_type IN ('per_gram','fixed'))");

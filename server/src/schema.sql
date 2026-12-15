@@ -59,17 +59,6 @@ CREATE TABLE IF NOT EXISTS products (
 );
 CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id);
 
-CREATE TABLE IF NOT EXISTS reviews (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
-  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  rating     INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
-  comment    TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  is_approved INTEGER NOT NULL DEFAULT 1,
-  UNIQUE (product_id, user_id)
-);
-
 CREATE TABLE IF NOT EXISTS wishlist (
   user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
