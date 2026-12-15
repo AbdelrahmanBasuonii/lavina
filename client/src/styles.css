@@ -1,7 +1,7 @@
 /* Lavina — tokens (change brand colours here only) */
 :root {
   --ink: #241e18; --paper: #fffdf9; --cream: #f2e8d8; --wine: #755331; --wine-deep: #30251b;
-  --gold: #ad8957; --sale: #98703d; --line: #e6ddd0; --muted: #777067; --star: #bd985e;
+  --gold: #ad8957; --sale: #98703d; --line: #e6ddd0; --muted: #777067;
   --r-pill: 999px; --maxw: 1700px; --gutter: clamp(16px, 5.3vw, 100px);
   font-family: 'IBM Plex Sans Arabic', Tahoma, system-ui, sans-serif;
 }
@@ -103,7 +103,7 @@ h2 { font-size: clamp(22px, 2.4vw, 32px); }
 .wish { position: absolute; top: 10px; inset-inline-start: 10px; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: #ffffffd9; }
 .card-body { display: grid; gap: 6px; padding-top: 18px; }
 .card .brand { font-size: 18px; } .card h3 { font-size: 15px; line-height: 1.5; min-height: 3em; }
-.stars { color: #d9d2c3; letter-spacing: 2px; } .stars .on { color: var(--star); }
+
 .price { margin: 0; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; direction: ltr; justify-content: flex-end; }
 .price b { font-weight: 400; } .price .sale { color: var(--sale); } .price small { font-size: 12px; } .price s { font-size: 15px; }
 .price.big { font-size: 22px; }
@@ -191,6 +191,9 @@ h2 { font-size: clamp(22px, 2.4vw, 32px); }
 .auth-tabs { display: flex; border-bottom: 1px solid var(--line); margin-bottom: 36px; gap: 36px; }
 .auth-tabs button { padding-bottom: 10px; font-size: 18px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; } .auth-tabs .on { color: #000; border-color: #000; }
 .auth form { display: grid; gap: 18px; }
+.google-auth { display: grid; justify-items: center; gap: 18px; margin-bottom: 24px; }
+.google-auth-divider { display: flex; align-items: center; gap: 12px; width: min(100%, 400px); color: var(--muted); }
+.google-auth-divider::before, .google-auth-divider::after { content: ""; height: 1px; background: var(--line); flex: 1; }
 .field { display: grid; gap: 6px; } .field span { font-size: 13px; color: var(--muted); }
 .field input, .field select, .phone { height: 46px; border: 1px solid #cfcac2; border-radius: var(--r-pill); padding-inline: 20px; background: #fff; width: 100%; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
@@ -205,9 +208,6 @@ h2 { font-size: clamp(22px, 2.4vw, 32px); }
 .pdp-img { background: #fafafa; aspect-ratio: 1; display: grid; place-items: center; } .pdp-img img { width: 80%; mix-blend-mode: multiply; }
 .pdp-info { display: grid; gap: 14px; } .pdp-info h1 { font-size: clamp(22px, 2.6vw, 32px); line-height: 1.4; } .pdp-info .price { justify-content: flex-start; }
 .specs { display: grid; grid-template-columns: auto 1fr; gap: 8px 24px; margin: 0; } .specs dt { color: var(--muted); } .specs dd { margin: 0; }
-.reviews { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 32px; display: grid; gap: 16px; }
-.reviews li { padding-block: 12px; border-bottom: 1px solid var(--line); } .reviews li p { margin: 4px 0 0; }
-.review-form { display: grid; gap: 12px; max-width: 560px; } .review-form textarea { border: 1px solid #cfcac2; border-radius: 16px; padding: 12px 16px; resize: vertical; }
 
 /* checkout */
 .checkout { min-height: 65vh; }
@@ -294,7 +294,6 @@ h2 { font-size: clamp(22px, 2.4vw, 32px); }
 .admin-list article > button { flex: 0 0 auto; }
 .admin-list em { color: var(--muted); font-size: 12px; font-style: normal; }
 .admin-danger { color: #8a4334; text-decoration: underline; padding: 8px; }
-.admin-review-stars { color: var(--star); font-size: 20px; }
 .admin-success { padding: 10px 14px; border-radius: 8px; background: #e8f1e7; color: #355b36; }
 .admin-error { padding: 10px 14px; }
 .admin-hours { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 16px; }

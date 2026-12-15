@@ -32,7 +32,6 @@ export default function Admin() {
   const [section, setSection] = useState('orders');
   const [orders, setOrders] = useState([]);
   const [products, setProducts] = useState([]);
-  const [reviews, setReviews] = useState([]);
   const [stores, setStores] = useState([]);
   const [categories, setCategories] = useState([]);
   const [product, setProduct] = useState(emptyProduct);
@@ -44,7 +43,7 @@ export default function Admin() {
   const [busy, setBusy] = useState(false);
   const [expandedOrder, setExpandedOrder] = useState(null);
   const [visibleCounts, setVisibleCounts] = useState({
-    orders: 10, products: 10, hiddenProducts: 10, reviews: 10, stores: 10,
+    orders: 10, products: 10, hiddenProducts: 10, stores: 10,
   });
   const activeProducts = products.filter(item => item.is_active);
   const hiddenProducts = products.filter(item => !item.is_active);
@@ -63,12 +62,11 @@ export default function Admin() {
   const loadData = async () => {
     setError('');
     try {
-      const [orderRows, productRows, reviewRows, storeRows, categoryRows] = await Promise.all([
+      const [orderRows, productRows, storeRows, categoryRows] = await Promise.all([
         api('/admin/orders', { token }), api('/admin/products', { token }),
-        api('/admin/reviews', { token }), api('/admin/stores', { token }),
-        api('/categories'),
+        api('/admin/stores', { token }), api('/categories'),
       ]);
-      setOrders(orderRows); setProducts(productRows); setReviews(reviewRows);
+      setOrders(orderRows); setProducts(productRows);
       setStores(storeRows); setCategories(categoryRows);
     } catch (ex) { setError(ex.message); }
   };
@@ -138,21 +136,7 @@ export default function Admin() {
     } catch (ex) { notifyError(ex); }
     finally { setBusy(false); }
   };
-  const updateReview = async (review, approved) => {
-    setBusy(true);
-    try {
-      await api(`/admin/reviews/${review.id}`, { method: 'PATCH', token, body: { is_approved: approved } });
-      await loadData();
-    } catch (ex) { notifyError(ex); }
-    finally { setBusy(false); }
-  };
-  const deleteReview = async review => {
-    if (!window.confirm(L('هل تريد حذف هذا التقييم نهائيًا؟', 'Delete this review permanently?'))) return;
-    setBusy(true);
-    try { await api(`/admin/reviews/${review.id}`, { method: 'DELETE', token }); await loadData(); }
-    catch (ex) { notifyError(ex); }
-    finally { setBusy(false); }
-  };
+
 
   const editStore = item => {
     setEditingStore(item.id);
@@ -190,7 +174,6 @@ export default function Admin() {
   const tabs = [
     ['orders', L('الطلبات', 'Orders'), orders.length],
     ['products', L('المنتجات', 'Products'), activeProducts.length],
-    ['reviews', L('التقييمات', 'Reviews'), reviews.length],
     ['stores', L('الفروع ومواعيد العمل', 'Stores & hours'), stores.length],
   ];
   const statusLabel = status => ({
@@ -301,19 +284,6 @@ export default function Admin() {
           <div className="admin-list">{visibleItems(hiddenProducts, 'hiddenProducts').map(item => <article key={item.id}><img src={item.images[0]} alt="" /><div><b>{item.name}</b><small>{item.sku} · {Number(item.price).toLocaleString()} EGP · {item.stock} {L('متاح', 'in stock')}</small><em>{L('مخفي', 'Hidden')}</em></div><button className="btn line" onClick={() => editProduct(item)}>{L('تعديل', 'Edit')}</button></article>)}</div>
           {moreItems(hiddenProducts, 'hiddenProducts')}
         </details>}
-      </section>}
-
-      {section === 'reviews' && <section className="admin-content">
-        <h2>{L('إدارة تقييمات العملاء', 'Manage customer reviews')}</h2>
-        {!reviews.length && <p className="empty">{L('لا توجد تقييمات.', 'No reviews yet.')}</p>}
-        <div className="admin-cards">{visibleItems(reviews, 'reviews').map(review => <article className="admin-card" key={review.id}>
-          <div className="admin-card-head"><strong>{review.product_name}</strong><span className={`status ${review.is_approved ? 'status-confirmed' : 'status-pending'}`}>{review.is_approved ? L('منشور', 'Published') : L('مخفي', 'Hidden')}</span></div>
-          <p>{review.first_name} {review.last_name} · {review.sku}</p>
-          <p className="admin-review-stars">{'★'.repeat(review.rating)}{'☆'.repeat(5 - review.rating)}</p>
-          <p>{review.comment || L('بدون تعليق', 'No comment')}</p>
-          <div className="admin-actions"><button className="btn line" disabled={busy} onClick={() => updateReview(review, !review.is_approved)}>{review.is_approved ? L('إخفاء التقييم', 'Hide review') : L('نشر التقييم', 'Publish review')}</button><button className="admin-danger" disabled={busy} onClick={() => deleteReview(review)}>{L('حذف نهائي', 'Delete permanently')}</button></div>
-        </article>)}</div>
-        {moreItems(reviews, 'reviews')}
       </section>}
 
       {section === 'stores' && <section className="admin-content">
