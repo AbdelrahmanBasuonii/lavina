@@ -12,10 +12,10 @@ Lavina is a bilingual Arabic/English jewelry e-commerce website built with React
 - Search suggestions and related product matching, with support for approximate spelling.
 - New-arrival, best-seller, category carousel, and product-type sections.
 - Shopping cart and wishlist.
-- Customer registration, sign-in, and account details.
+- Customer registration, email/password sign-in, Google sign-in, and account details.
+- Google accounts can complete their phone number and optional birth date before checkout.
 - Checkout with delivery governorate, city, street address, phone number, and one of three payment choices: Fawry, InstaPay, or cash on delivery.
 - Order history in the customer account, including order status, date, payment method, line items, and total. Orders remain associated with the customer account after sign-out.
-- Customer product reviews.
 - Store locations, contact details, map links, photos, and opening hours.
 - Lavina AI floating chat assistant for common product, payment, delivery, order-status, return, and store-location questions. Product-related answers can include links to matching catalog items.
 
@@ -24,7 +24,6 @@ Lavina is a bilingual Arabic/English jewelry e-commerce website built with React
 - Review order details, including customer contact and delivery address, payment choice, line items, prices, and totals.
 - Approve or reject pending orders, then update the status of approved orders.
 - Add, edit, and hide products; manage inventory, categories, prices, discounts, and images.
-- Moderate customer reviews.
 - Manage store details, photos, map links, and opening hours.
 - Lists initially show 10 entries, with a **More** button to reveal the next 10.
 - Uploaded images are stored under `server/uploads` and served from `/uploads`.
@@ -56,7 +55,7 @@ Run commands from the repository root.
    Copy-Item server\.env.example server\.env
    ```
 
-   Set unique values for `JWT_SECRET`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD`. The seed script requires the admin password to be at least 12 characters. Do not use the example values in a public or production environment.
+   Set unique values for `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `GOOGLE_CLIENT_ID`. The seed script requires the admin password to be at least 12 characters. Do not use the example values in a public or production environment.
 
    Example configuration (replace all placeholder values):
 
@@ -66,6 +65,7 @@ Run commands from the repository root.
    CLIENT_ORIGIN=http://localhost:5173
    ADMIN_EMAIL=admin@example.com
    ADMIN_PASSWORD=replace-with-a-unique-password-of-12-characters-or-more
+   GOOGLE_CLIENT_ID=your-web-client-id.apps.googleusercontent.com
    ```
 
 3. Initialize a new development database and create the configured admin account:
@@ -74,7 +74,7 @@ Run commands from the repository root.
    npm run seed
    ```
 
-   **Warning:** `npm run seed` clears and repopulates the database, including users, products, reviews, stores, and orders. Run it only when creating/resetting a disposable development database. It is not a production migration or backup command.
+   **Warning:** `npm run seed` clears and repopulates the database, including users, products, stores, and orders. Run it only when creating/resetting a disposable development database. It is not a production migration or backup command.
 
 4. Start the API server:
 
@@ -92,7 +92,7 @@ Run commands from the repository root.
    npm run dev
    ```
 
-   Open `http://localhost:5173`. Vite proxies `/api` and `/uploads` requests to the local API server.
+   Copy `client/.env.example` to `client/.env`, then set `VITE_GOOGLE_CLIENT_ID` to the same Google Web client ID used by the API. In Google Cloud Console, allow `http://localhost:5173` as an authorized JavaScript origin. Open `http://localhost:5173`; Vite proxies `/api` and `/uploads` requests to the local API server.
 
 ### Build the client
 
@@ -103,11 +103,9 @@ npm run build
 
 The production client files are generated in `client/dist`. `npm run preview` can serve the build locally for a preview; it is not a production API server.
 
-### Frontend preview without the API
+### Catalog data source
 
-The storefront includes a local preview catalog with products, categories, an empty reviews state, and a sample store card, using images from `client/public/images`. Public catalog requests automatically use this data if the API is unavailable or the deployment returns `404`, `502`, `503`, or `504`. A small notice identifies when the local preview is active. Browsing, product pages, and the cart can be demonstrated without a backend; sign-in, wishlists, order placement/history, submitting reviews, and admin changes still require a running API.
-
-Preview catalog content is illustrative. Store contact/location details are intentionally omitted, and the preview catalog does not represent live inventory or customer data.
+The browser fetches products, categories, and stores from the Express API. It does not contain a local product catalog or switch to sample catalog data when the API is unavailable; catalog requests fail instead. The API reads catalog data from the server-side SQLite database, which is initialized with `npm run seed` and managed through the admin dashboard.
 
 ## Admin access
 
@@ -121,15 +119,13 @@ All endpoints are served by the Express API under `/api`. Endpoints that require
 
 | Area | Routes | Access |
 |---|---|---|
-| Authentication | `POST /auth/register`, `POST /auth/login`, `GET /me` | Public for register/login; authenticated for `/me` |
-| Catalog | `GET /categories`, `GET /products`, `GET /products/:id`, `GET /products/:id/reviews` | Public |
-| Reviews | `POST /products/:id/reviews` | Authenticated |
+| Authentication | `POST /auth/register`, `POST /auth/login`, `POST /auth/google`, `GET /me`, `PUT /me` | Public for register/login/Google login; authenticated for profile access and updates |
+| Catalog | `GET /categories`, `GET /products`, `GET /products/:id` | Public |
 | Wishlist | `GET /wishlist`, `PUT /wishlist/:productId`, `DELETE /wishlist/:productId` | Authenticated |
 | Customer orders | `POST /orders`, `GET /orders` | Authenticated |
 | Admin orders | `GET /admin/orders`, `PATCH /admin/orders/:id` | Admin |
 | Admin products | `GET /admin/products`, `POST /admin/products`, `PUT /admin/products/:id`, `DELETE /admin/products/:id` | Admin |
 | Admin uploads | `POST /admin/uploads` | Admin |
-| Admin reviews | `GET /admin/reviews`, `PATCH /admin/reviews/:id`, `DELETE /admin/reviews/:id` | Admin |
 | Admin stores | `GET /admin/stores`, `POST /admin/stores`, `PUT /admin/stores/:id`, `DELETE /admin/stores/:id` | Admin |
 | Storefront locations | `GET /stores` | Public |
 
@@ -151,7 +147,6 @@ Main tables:
 | `products` | Product catalog, SKU, prices, discounts, inventory, attributes, and image URLs |
 | `orders` | Customer, delivery-address snapshot, selected payment method, status, totals, and creation time |
 | `order_items` | Product/price/quantity snapshots for each order line |
-| `reviews` | Customer ratings/comments and admin approval state |
 | `wishlist` | Customer-to-product saved items |
 | `stores` | Branch contact information, images, map links, and opening hours |
 
@@ -165,10 +160,10 @@ Back up the database and `server/uploads` together using a consistent backup pro
 - `server/src/index.js` defines and starts the REST API, validates request bodies with Zod, verifies JWTs, checks admin permissions, calculates order prices from database records, updates stock transactionally, and exposes public/admin routes.
 - `server/src/db.js` opens the SQLite database, enables write-ahead logging, creates the schema, and applies additive compatibility migrations.
 - `server/src/seed.js` is a destructive development-data initializer. It requires `ADMIN_EMAIL` and `ADMIN_PASSWORD` from the server environment and recreates the demo catalog and admin account.
-- `client/src/api.js` is the browser-side API helper. It sends JSON requests and includes the bearer token when provided.
+- `client/src/api.js` is the browser-side API helper. It sends JSON requests to the configured API origin and includes the bearer token when provided; catalog data is never read from a frontend fallback.
 - `client/src/store.jsx` provides shared client state for authentication, language, cart, wishlist, and drawers. The server remains the source of truth for order and inventory data.
 - `client/src/pages/Checkout.jsx` collects delivery details and payment choice, then submits product IDs and quantities; the server recalculates prices and validates stock.
-- `client/src/pages/Admin.jsx` provides the admin interface for order review, catalog management, reviews, and store information.
+- `client/src/pages/Admin.jsx` provides the admin interface for order review, catalog management, and store information.
 - `client/src/components/ChatBot.jsx` is a local rule-based assistant. It does not call an external AI service.
 
 ### Database notes
@@ -178,6 +173,16 @@ Back up the database and `server/uploads` together using a consistent backup pro
 - Product images are stored as JSON arrays of URLs in the `products.images` column; store images and opening hours are also serialized JSON text.
 - `addresses` is present in the schema for user-associated address records. The current checkout does not yet provide an address book; it records the submitted delivery details on each order.
 - Schema changes for an existing database should be implemented as safe, additive migrations in `server/src/db.js`. Do not run the seed script to apply production schema changes.
+
+### Removing the reviews table from an existing database
+
+Deploy the client first, then deploy the server. After both are deployed, back up the production database and run the review-table removal utility against a copy first.
+
+```sh
+node scripts/drop-reviews.js --dry-run
+node scripts/drop-reviews.js --apply --backup C:\temp\lavina-before-reviews-drop.db
+node scripts/drop-reviews.js --apply --backup C:\temp\lavina-before-reviews-drop.db --export C:\temp\lavina-reviews.csv
+```
 
 ## Deployment checklist
 - Use a private repository if the project contains internal business information.
@@ -216,7 +221,7 @@ Create a GitHub repository (private is recommended), then add it as the `origin`
    npm run seed
    ```
 
-   This creates a demo catalog and the admin account configured in Railway. The command deletes existing users, products, reviews, stores, and orders, so never configure it as the service startup command or run it again against a database containing live data. Keep the API to one replica when using SQLite on a mounted volume.
+   This creates a demo catalog and the admin account configured in Railway. The command deletes existing users, products, stores, and orders, so never configure it as the service startup command or run it again against a database containing live data. Keep the API to one replica when using SQLite on a mounted volume.
 
 The API Docker image intentionally copies only `server`; it does not build or serve the React frontend. Product/category images from `client/public/images` are served by Vercel. Uploaded files are served by Railway at `/uploads`.
 
