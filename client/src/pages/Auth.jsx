@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { GoogleLogin } from '@react-oauth/google';
 import { api, egp } from '../api.js';
 import { useStore } from '../store.jsx';
 import AccountDetails from '../components/AccountDetails.jsx';
@@ -21,7 +22,11 @@ export default function Auth() {
   const [busy, setBusy] = useState(false);
   const [orders, setOrders] = useState([]);
   const [ordersError, setOrdersError] = useState('');
+  const [profile, setProfile] = useState({ phone: '', birth_date: user?.birth_date || '' });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  const setProfileField = key => event => setProfile(current => ({ ...current, [key]: event.target.value }));
+  const needsProfile = Boolean(user && !user.phone?.trim());
+  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
   useEffect(() => {
     if (!user || !token) return;
@@ -42,6 +47,58 @@ export default function Auth() {
       login(token, user); nav(location.state?.from || '/');
     } catch (ex) { setErr(t(ex.message, language)); } finally { setBusy(false); }
   };
+
+  const submitProfile = async (e) => {
+    e.preventDefault(); setErr(''); setBusy(true);
+    try {
+      const phone = `+20${String(profile.phone).replace(/^0/, '')}`;
+      const updatedUser = await api('/me', {
+        method: 'PUT',
+        token,
+        body: { phone, birth_date: profile.birth_date || null },
+      });
+      login(token, updatedUser);
+      nav(location.state?.from || (params.get('from') === 'checkout' ? '/checkout' : '/'));
+    } catch (ex) { setErr(t(ex.message, language)); } finally { setBusy(false); }
+  };
+
+  const handleGoogleSuccess = async ({ credential }) => {
+    setErr('');
+    setBusy(true);
+    try {
+      const result = await api('/auth/google', { method: 'POST', body: { credential } });
+      login(result.token, result.user);
+      nav('/');
+    } catch (ex) {
+      setErr(t(ex.message || 'فشل تسجيل الدخول بجوجل', language));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (needsProfile) {
+    return (
+      <section className="auth">
+        <h1>{language === 'ar' ? 'أكمل بياناتك' : 'Complete your profile'}</h1>
+        <form onSubmit={submitProfile}>
+          <Field label={language === 'ar' ? 'رقم الهاتف*' : 'Phone number*'}>
+            <div className="phone">
+              <input inputMode="tel" dir="ltr" placeholder="10xxxxxxxx" value={profile.phone}
+                onChange={setProfileField('phone')} autoComplete="tel-national" required minLength={8} />
+              <span>🇪🇬 +20</span>
+            </div>
+          </Field>
+          <Field label={language === 'ar' ? 'تاريخ الميلاد (اختياري)' : 'Birth date (optional)'}>
+            <input type="date" value={profile.birth_date} onChange={setProfileField('birth_date')} />
+          </Field>
+          {err && <p className="error" role="alert">{t(err, language)}</p>}
+          <button className="btn dark full" disabled={busy}>
+            {busy ? t('جارٍ التنفيذ…', language) : language === 'ar' ? 'حفظ ومتابعة' : 'Save and continue'}
+          </button>
+        </form>
+      </section>
+    );
+  }
 
   if (user) {
     return (
@@ -105,6 +162,13 @@ export default function Auth() {
         <button role="tab" aria-selected={tab === 'login'} className={tab === 'login' ? 'on' : ''} onClick={() => setParams({})}>{t('تسجيل الدخول', language)}</button>
         <button role="tab" aria-selected={tab === 'register'} className={tab === 'register' ? 'on' : ''} onClick={() => setParams({ tab: 'register' })}>{t('إنشاء حساب', language)}</button>
       </div>
+      {tab === 'login' && googleClientId && <div className="google-auth">
+        <GoogleLogin
+          onSuccess={handleGoogleSuccess}
+          onError={() => setErr('فشل تسجيل الدخول بجوجل')}
+        />
+        <div className="google-auth-divider"><span>أو</span></div>
+      </div>}
       <form onSubmit={submit} noValidate>
         {tab === 'register' && <>
           <Field label={t('الصفة*', language)}><select value={f.title} onChange={set('title')}><option value="السيد">{t('السيد', language)}</option><option value="السيدة">{t('السيدة', language)}</option><option value="الآنسة">{t('الآنسة', language)}</option></select></Field>

@@ -7,7 +7,7 @@ import { productName, t } from '../i18n.js';
 
 export const NAV = [
   { slug: 'sale', label: 'تخفيضات الجمعة الذهبية', to: '/shop?sale=1', gold: true },
-  { slug: 'diamond', label: 'ألماس' }, { slug: 'gold', label: 'ذهب' },
+  { slug: 'gold', label: 'ذهب' },
   { slug: 'contemporary', label: 'مجوهرات عصرية' },
   { slug: 'wedding', label: 'زفاف وخطوبة' }, { slug: 'gifts', label: 'هدايا ومناسبات' },
   { slug: null, label: 'تسوّقوا كلّ المجوهرات', to: '/shop' },

@@ -23,6 +23,7 @@ export default function Checkout() {
   const setField = event => setAddress(current => ({ ...current, [event.target.name]: event.target.value }));
 
   if (!user || !token) return <Navigate to="/account" state={{ from: '/checkout' }} replace />;
+  if (!user.phone?.trim()) return <Navigate to="/account?complete=1&from=checkout" replace />;
   if (orderId) {
     return <section className="wrap section checkout">
       <div className="checkout-success">

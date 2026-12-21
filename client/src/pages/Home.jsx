@@ -66,8 +66,8 @@ export default function Home() {
       <section className="hero" style={{ backgroundImage: "linear-gradient(90deg, rgba(48, 37, 27, .3), rgba(48, 37, 27, .74)), url('/images/collections/store-banner.jpg')" }}>
         <div className="hero-copy">
           <p className="hero-brand">{t('لافينا', language)}</p>
-          <h1>{t('مجموعة الألماس الحصرية', language)}</h1>
-          <Link className="btn white" to="/c/diamond">{t('تسوّقوا المجموعة', language)}</Link>
+          <h1>{t('مجموعة الذهب الحصرية', language)}</h1>
+          <Link className="btn white" to="/c/gold">{t('تسوّقوا المجموعة', language)}</Link>
         </div>
       </section>
 
