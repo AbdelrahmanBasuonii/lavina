@@ -9,7 +9,7 @@ export const LIMITS = Object.freeze({
   discount: { min: 0, max: 90 },
   makingValue: { min: 0, max: 1000000 },
   images: { productMax: 3, storeMax: 10 },
-  phone: { minDigits: 8, maxDigits: 15 },
+  phone: { length: 11 },
   address: { max: 300 },
   storeName: { max: 150 },
   openingHours: { max: 60 },
@@ -29,6 +29,7 @@ export const emptyProduct = () => ({
   name: '',
   name_en: '',
   description: '',
+  description_en: '',
   category_id: '',
   item_type: 'ring',
   karat: '',
@@ -52,7 +53,6 @@ export const emptyStore = () => ({
   phone: '',
   location_url: '',
   images: [],
-  opening_hours: {},
 });
 
 export const productToForm = (item = {}) => ({
@@ -60,6 +60,7 @@ export const productToForm = (item = {}) => ({
   name: item.name ?? '',
   name_en: item.name_en ?? '',
   description: item.description ?? '',
+  description_en: item.description_en ?? '',
   category_id: item.category_id != null ? String(item.category_id) : '',
   item_type: item.item_type ?? 'other',
   karat: item.karat != null ? String(item.karat) : '',
@@ -83,9 +84,6 @@ export const storeToForm = (item = {}) => ({
   phone: item.phone ?? '',
   location_url: item.location_url ?? '',
   images: Array.isArray(item.images) ? [...item.images] : [],
-  opening_hours: item.opening_hours && typeof item.opening_hours === 'object'
-    ? Object.fromEntries(Object.entries(item.opening_hours).map(([key, value]) => [key, String(value ?? '').trim()]))
-    : {},
 });
 
 export const computeFormulaPrice = ({ weight_g, karat, making_type, making_value }, pricePerGram) => {
@@ -104,7 +102,12 @@ export const computeFormulaPrice = ({ weight_g, karat, making_type, making_value
   return Math.round(value * 100) / 100;
 };
 
-const cleanPhone = phone => String(phone ?? '').replace(/[\s-]/g, '');
+const cleanPhone = phone => {
+  let value = String(phone ?? '').replace(/[\s()-]/g, '');
+  if (value.startsWith('+20')) value = `0${value.slice(3)}`;
+  else if (value.startsWith('20') && /^20\d{10}$/.test(value)) value = `0${value.slice(2)}`;
+  return value;
+};
 
 export const validateProduct = (form = {}, { lang = 'ar', isEdit = false } = {}) => {
   const en = lang === 'en';
@@ -113,15 +116,16 @@ export const validateProduct = (form = {}, { lang = 'ar', isEdit = false } = {})
   const number = value => value === '' || value == null ? NaN : Number(value);
   const integer = value => Number.isInteger(number(value));
 
-  if (!text(form.sku)) return arOrEn('كود المنتج مطلوب (حروف إنجليزية وأرقام و . _ - فقط، بحد أقصى 64)', 'SKU is required (English letters, numbers, dot, underscore or dash; max 64)');
-  if (text(form.sku).length > LIMITS.sku.max || !/^[A-Za-z0-9._-]+$/.test(text(form.sku)))
-    return arOrEn('كود المنتج مطلوب (حروف إنجليزية وأرقام و . _ - فقط، بحد أقصى 64)', 'SKU is required (English letters, numbers, dot, underscore or dash; max 64)');
+  if (isEdit && (!text(form.sku) || text(form.sku).length > LIMITS.sku.max || !/^[A-Za-z0-9._-]+$/.test(text(form.sku))))
+    return arOrEn('كود المنتج غير صالح (حروف إنجليزية وأرقام و . _ - فقط، بحد أقصى 64)', 'Invalid SKU (English letters, numbers, dot, underscore or dash; max 64)');
   if (!text(form.name) || text(form.name).length > LIMITS.name.max || /[<>]/.test(text(form.name)))
     return arOrEn('اسم المنتج مطلوب (حتى 150 حرفًا ومن غير < >)', 'Product name is required (up to 150 characters, without < >)');
   if (text(form.name_en).length > LIMITS.nameEn.max || /[<>]/.test(text(form.name_en)))
     return arOrEn('اسم المنتج بالإنجليزية حتى 150 حرفًا ومن غير < >', 'English product name must be up to 150 characters without < >');
   if (!text(form.description) || text(form.description).length > LIMITS.description.max)
     return arOrEn('الوصف مطلوب (حتى 5000 حرف)', 'Description is required (up to 5000 characters)');
+  if (text(form.description_en).length > LIMITS.description.max || /[<>]/.test(text(form.description_en)))
+    return arOrEn('الوصف الإنجليزي حتى 5000 حرف ومن غير < >', 'English description must be up to 5000 characters without < >');
   if (form.category_id === '' || form.category_id == null || !Number.isInteger(number(form.category_id)))
     return arOrEn('اختر التصنيف', 'Choose a category');
   if (!ENUMS.itemTypes.includes(form.item_type))
@@ -176,6 +180,7 @@ export const buildProductPayload = (form = {}) => {
     name: String(form.name ?? '').trim(),
     name_en: String(form.name_en ?? '').trim(),
     description: String(form.description ?? '').trim(),
+    description_en: String(form.description_en ?? '').trim(),
     category_id: Number(form.category_id),
     item_type: ['ingot', 'coin'].includes(form.product_kind) ? 'other' : form.item_type,
     karat: form.karat === '' || form.karat == null ? null : Number(form.karat),
@@ -205,10 +210,8 @@ export const validateStore = (form = {}, lang = 'ar') => {
   if (!address || address.length > LIMITS.address.max || /[<>]/.test(address))
     return arOrEn('العنوان مطلوب (حتى 300 حرف ومن غير < >)', 'Address is required (up to 300 characters, without < >)');
   const phone = cleanPhone(form.phone);
-  if (phone && (!/^\+?\d+$/.test(phone)
-    || phone.replace('+', '').length < LIMITS.phone.minDigits
-    || phone.replace('+', '').length > LIMITS.phone.maxDigits))
-    return arOrEn('رقم الهاتف غير صحيح', 'Invalid phone number');
+  if (phone && (!/^01\d{9}$/.test(phone) || phone.length !== LIMITS.phone.length))
+    return arOrEn('رقم الهاتف يجب أن يتكون من 11 رقمًا ويبدأ بـ 01', 'Phone number must contain 11 digits and start with 01');
   const location = String(form.location_url ?? '').trim();
   if (location) {
     try {
@@ -221,15 +224,6 @@ export const validateStore = (form = {}, lang = 'ar') => {
   }
   if (!Array.isArray(form.images) || form.images.length > LIMITS.images.storeMax)
     return arOrEn('الحد الأقصى 10 صور للفرع', 'Maximum 10 store images');
-  if (!form.opening_hours || typeof form.opening_hours !== 'object' || Array.isArray(form.opening_hours))
-    return arOrEn('مواعيد العمل غير صالحة', 'Invalid opening hours');
-  const entries = Object.entries(form.opening_hours);
-  if (entries.length > 14) return arOrEn('عدد مفاتيح المواعيد غير صالح', 'Invalid number of opening-hours keys');
-  for (const [, value] of entries) {
-    const hours = String(value ?? '').trim();
-    if (hours.length > LIMITS.openingHours.max || /[<>]/.test(hours))
-      return arOrEn('مواعيد العمل حتى 60 حرفًا ومن غير < >', 'Opening hours must be up to 60 characters without < >');
-  }
   return '';
 };
 
@@ -239,9 +233,6 @@ export const buildStorePayload = (form = {}) => ({
   phone: cleanPhone(form.phone),
   location_url: String(form.location_url ?? '').trim(),
   images: Array.isArray(form.images) ? [...form.images] : [],
-  opening_hours: Object.fromEntries(
-    Object.entries(form.opening_hours || {}).map(([key, value]) => [key, String(value ?? '').trim()]),
-  ),
 });
 
 export const validateGoldPrices = (inputs = {}, current = {}) => {

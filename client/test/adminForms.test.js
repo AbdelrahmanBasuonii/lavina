@@ -48,12 +48,12 @@ test('formula productToForm/buildProductPayload round-trip preserves formula fie
   assert.equal('price' in payload, false);
 });
 
-test('sku required, format and boundary', () => {
-  assert.equal(validateProduct({ ...baseProduct(), sku: '' }), 'كود المنتج مطلوب (حروف إنجليزية وأرقام و . _ - فقط، بحد أقصى 64)');
-  assert.equal(validateProduct({ ...baseProduct(), sku: 'bad sku' }).length > 0, true);
-  assert.equal(validateProduct({ ...baseProduct(), sku: 'خاتم' }).length > 0, true);
-  assert.equal(validateProduct({ ...baseProduct(), sku: 'A'.repeat(64) }), '');
-  assert.equal(validateProduct({ ...baseProduct(), sku: 'A'.repeat(65) }).length > 0, true);
+test('SKU is automatic for create and validated only for edit', () => {
+  assert.equal(validateProduct({ ...baseProduct(), sku: '' }), '');
+  assert.equal(validateProduct({ ...baseProduct(), sku: 'bad sku' }, { isEdit: true }).length > 0, true);
+  assert.equal(validateProduct({ ...baseProduct(), sku: 'خاتم' }, { isEdit: true }).length > 0, true);
+  assert.equal(validateProduct({ ...baseProduct(), sku: 'A'.repeat(64) }, { isEdit: true }), '');
+  assert.equal(validateProduct({ ...baseProduct(), sku: 'A'.repeat(65) }, { isEdit: true }).length > 0, true);
 });
 
 test('name and name_en validation', () => {
@@ -69,6 +69,8 @@ test('description validation', () => {
   assert.equal(validateProduct({ ...baseProduct(), description: '' }).includes('الوصف مطلوب'), true);
   assert.equal(validateProduct({ ...baseProduct(), description: 'A'.repeat(5000) }), '');
   assert.equal(validateProduct({ ...baseProduct(), description: 'A'.repeat(5001) }).length > 0, true);
+  assert.equal(validateProduct({ ...baseProduct(), description_en: '' }), '');
+  assert.equal(validateProduct({ ...baseProduct(), description_en: 'English description' }), '');
 });
 
 test('category and item type validation', () => {
@@ -139,32 +141,23 @@ test('store payload strips unknown keys and cleans phone', () => {
     id: 5,
     name: ' فرع ',
     address: ' عنوان ',
-    phone: '+20 12-345-678',
+    phone: '01012345678',
     location_url: ' https://maps.example.com ',
     images: ['/uploads/a.jpg'],
     image: '/uploads/a.jpg',
-    opening_hours: { saturday: ' 10:00 - 22:00 ' },
   });
   assert.deepEqual(payload, {
     name: 'فرع',
     address: 'عنوان',
-    phone: '+2012345678',
+    phone: '01012345678',
     location_url: 'https://maps.example.com',
     images: ['/uploads/a.jpg'],
-    opening_hours: { saturday: '10:00 - 22:00' },
   });
 });
 
-test('store validation rejects ftp URLs and 61-char hours', () => {
+test('store validation rejects ftp URLs', () => {
   assert.equal(validateStore({ ...emptyStore(), name: 'فرع', address: 'عنوان', location_url: 'ftp://example.com' }).length > 0, true);
-  assert.equal(validateStore({
-    ...emptyStore(),
-    name: 'فرع',
-    address: 'عنوان',
-    location_url: '',
-    opening_hours: { saturday: '1'.repeat(61) },
-  }).includes('مواعيد العمل'), true);
-  assert.equal(validateStore({ ...emptyStore(), name: 'فرع', address: 'عنوان', phone: '12345678' }), '');
+  assert.equal(validateStore({ ...emptyStore(), name: 'فرع', address: 'عنوان', phone: '01012345678' }), '');
 });
 
 test('gold prices validation', () => {
@@ -187,5 +180,4 @@ test('friendlyError maps common zod errors', () => {
   assert.equal(friendlyError('Array must contain at most 3'), 'الحد الأقصى 3 عناصر');
   assert.equal(friendlyError('String must contain at most 150', 'ar'), 'الحد الأقصى 150 حرفًا');
   assert.equal(friendlyError('server specific message'), 'server specific message');
-  assert.equal(storeToForm({ opening_hours: { saturday: ' 10:00 ' } }).opening_hours.saturday, '10:00');
 });

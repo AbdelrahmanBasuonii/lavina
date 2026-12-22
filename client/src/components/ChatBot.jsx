@@ -55,8 +55,8 @@ export default function ChatBot() {
           : 'للاستفسار عن الإرجاع أو الاستبدال، تواصل مع خدمة عملاء لافينا لمساعدتك في طلبك.';
       } else if (/فرع|فروع|موقع|عنوان|ساعات|location|store|branch|hours/.test(q)) {
         reply = en
-          ? 'Store locations, contact details, and opening hours are listed in the Visit Our Stores section at the bottom of the page.'
-          : 'هتلاقي عناوين الفروع وبيانات التواصل ومواعيد العمل في قسم «زورونا في فروعنا» أسفل الصفحة.';
+          ? 'The store location and contact details are listed in the Visit Our Store section at the bottom of the page.'
+          : 'هتلاقي عنوان الفرع وبيانات التواصل في قسم «زورونا في فرعنا» أسفل الصفحة.';
       } else if (/ذهب|الماس|الفضه|خاتم|سلسله|اسوره|earring|ring|necklace|bracelet|gold|diamond|silver/.test(q)) {
         const products = await api(`/products?q=${encodeURIComponent(text)}&limit=4`);
         reply = products.length

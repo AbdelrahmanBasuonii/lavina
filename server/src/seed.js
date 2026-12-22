@@ -63,9 +63,9 @@ for (const [sku, name, type, cat, karat, w, price, disc, stock, best, isNew] of 
 }
 
 db.prepare('INSERT INTO stores (name,address,phone) VALUES (?,?,?)')
-  .run('لافينا - الفرع الرئيسي', 'العنوان هنا', '0000000000');
+  .run('لافينا - الفرع الرئيسي', 'العنوان هنا', '01000000000');
 
 db.prepare(`INSERT INTO users (title,first_name,last_name,phone,email,password_hash,role) VALUES (?,?,?,?,?,?,?)`)
-  .run('السيد', 'Admin', 'Lavina', '+200000000000', adminEmail, bcrypt.hashSync(adminPassword, 10), 'admin');
+  .run('السيد', 'Admin', 'Lavina', '01000000000', adminEmail, bcrypt.hashSync(adminPassword, 10), 'admin');
 
 console.log('Seeded:', db.prepare('SELECT COUNT(*) c FROM products').get().c, 'products');

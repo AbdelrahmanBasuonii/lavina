@@ -74,7 +74,7 @@ export default function Checkout() {
               <label>{L('المحافظة', 'Governorate')}<input name="governorate" value={address.governorate} onChange={setField} required autoComplete="address-level1" /></label>
               <label>{L('المدينة', 'City')}<input name="city" value={address.city} onChange={setField} required autoComplete="address-level2" /></label>
               <label className="checkout-street">{L('العنوان بالتفصيل', 'Street address')}<textarea name="street" value={address.street} onChange={setField} required rows="3" autoComplete="street-address" /></label>
-              <label>{L('رقم الهاتف للتوصيل', 'Delivery phone')}<input name="phone" type="tel" dir="ltr" value={address.phone} onChange={setField} required minLength="8" autoComplete="tel" /></label>
+              <label>{L('رقم الهاتف للتوصيل', 'Delivery phone')}<input name="phone" type="tel" dir="ltr" value={address.phone} onChange={setField} required pattern="01[0-9]{9}" minLength="11" maxLength="11" placeholder="01xxxxxxxxx" autoComplete="tel" /></label>
             </div>
           </section>
           <section className="checkout-panel">

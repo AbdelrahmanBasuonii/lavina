@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS products (
   name             TEXT NOT NULL,           -- اسم المنتج (عربي)
   name_en          TEXT,
   description      TEXT NOT NULL,
+  description_en   TEXT,
   category_id      INTEGER NOT NULL REFERENCES categories(id),
   item_type        TEXT NOT NULL CHECK (item_type IN ('ring','necklace','bracelet','earring','set','other')),
   karat            INTEGER,                 -- 18 / 21 / 24 (أو NULL للفضة)

@@ -24,20 +24,13 @@ export default function Footer() {
       </section>
 
       <section id="stores" className="wrap section">
-        <h2>{t('زورونا في فروعنا', language)}</h2>
+        <h2>{t('زورونا في فرعنا', language)}</h2>
         <div className="stores">
           {stores.map(s => (
             <article key={s.id}>
               <div className="store-img">{(s.images?.length ? s.images : (s.image ? [s.image] : ['/images/collections/lavina-store-interior.webp'])).map((src, index) => <img key={src} src={src} alt={`${t(s.name, language)} ${index + 1}`} />)}</div>
               <h3>{t(s.name, language)}</h3><p>{t(s.address, language)}</p>
               {s.phone && <a href={`tel:${s.phone}`}>{s.phone}</a>}
-              {s.opening_hours && Object.entries(s.opening_hours).filter(([, hours]) => hours).length > 0 && (
-                <ul className="store-hours">
-                  {Object.entries(s.opening_hours).filter(([, hours]) => hours).map(([day, hours]) => (
-                    <li key={day}><span>{t(({ saturday: 'السبت', sunday: 'الأحد', monday: 'الإثنين', tuesday: 'الثلاثاء', wednesday: 'الأربعاء', thursday: 'الخميس', friday: 'الجمعة' })[day] || day, language)}</span><span dir="ltr">{hours}</span></li>
-                  ))}
-                </ul>
-              )}
               {s.location_url && <a className="btn dark" href={s.location_url} target="_blank" rel="noreferrer">{t('موقع المتجر', language)}</a>}
             </article>
           ))}

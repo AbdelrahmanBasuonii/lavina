@@ -3,20 +3,14 @@ import { Navigate } from 'react-router-dom';
 import { api } from '../api.js';
 import { useStore } from '../store.jsx';
 
-const DAYS = [
-  ['saturday', 'السبت', 'Saturday'], ['sunday', 'الأحد', 'Sunday'],
-  ['monday', 'الإثنين', 'Monday'], ['tuesday', 'الثلاثاء', 'Tuesday'],
-  ['wednesday', 'الأربعاء', 'Wednesday'], ['thursday', 'الخميس', 'Thursday'],
-  ['friday', 'الجمعة', 'Friday'],
-];
 const emptyProduct = () => ({
-  sku: '', name: '', name_en: '', description: '', category_id: '',
+  sku: '', name: '', name_en: '', description: '', description_en: '', category_id: '',
   item_type: 'ring', karat: '', weight_g: '', price: '', discount_percent: 0,
   stock: 0, images: [], is_best_seller: false, is_new: true, is_active: true,
+  product_kind: 'jewelry', pricing_mode: 'manual', making_type: 'per_gram', making_value: 0,
 });
 const emptyStore = () => ({
   name: '', address: '', phone: '', location_url: '', images: [],
-  opening_hours: Object.fromEntries(DAYS.map(([key]) => [key, ''])),
 });
 const readFile = file => new Promise((resolve, reject) => {
   const reader = new FileReader();
@@ -68,6 +62,10 @@ export default function Admin() {
       ]);
       setOrders(orderRows); setProducts(productRows);
       setStores(storeRows); setCategories(categoryRows);
+      if (!editingStore && storeRows[0]) {
+        setEditingStore(storeRows[0].id);
+        setStore({ ...emptyStore(), ...storeRows[0] });
+      }
     } catch (ex) { setError(ex.message); }
   };
   useEffect(() => { if (user?.role === 'admin') loadData(); }, [token, user?.role]);
@@ -95,13 +93,15 @@ export default function Admin() {
 
   const submitProduct = async event => {
     event.preventDefault(); setBusy(true);
+    const { sku: _sku, ...productFields } = product;
     const body = {
-      ...product,
-      category_id: Number(product.category_id),
-      karat: product.karat === '' ? null : Number(product.karat),
-      weight_g: product.weight_g === '' ? null : Number(product.weight_g),
-      price: Number(product.price), discount_percent: Number(product.discount_percent),
-      stock: Number(product.stock),
+      ...productFields,
+      ...(editingProduct ? { sku: product.sku } : {}),
+      category_id: Number(productFields.category_id),
+      karat: productFields.karat === '' ? null : Number(productFields.karat),
+      weight_g: productFields.weight_g === '' ? null : Number(productFields.weight_g),
+      price: Number(productFields.price), discount_percent: Number(productFields.discount_percent),
+      stock: Number(productFields.stock),
     };
     try {
       if (editingProduct) await api(`/admin/products/${editingProduct}`, { method: 'PUT', token, body });
@@ -117,11 +117,13 @@ export default function Admin() {
     setEditingProduct(item.id);
     setProduct({
       sku: item.sku, name: item.name, name_en: item.name_en || '',
-      description: item.description, category_id: String(item.category_id),
+      description: item.description, description_en: item.description_en || '', category_id: String(item.category_id),
       item_type: item.item_type, karat: item.karat ?? '', weight_g: item.weight_g ?? '',
       price: item.price, discount_percent: item.discount_percent, stock: item.stock,
       images: item.images, is_best_seller: !!item.is_best_seller,
       is_new: !!item.is_new, is_active: !!item.is_active,
+      product_kind: item.product_kind || 'jewelry', pricing_mode: item.pricing_mode || 'manual',
+      making_type: item.making_type || 'per_gram', making_value: item.making_value ?? 0,
     });
     setSection('products');
     window.scrollTo(0, 0);
@@ -140,7 +142,7 @@ export default function Admin() {
 
   const editStore = item => {
     setEditingStore(item.id);
-    setStore({ ...emptyStore(), ...item, opening_hours: { ...emptyStore().opening_hours, ...item.opening_hours } });
+    setStore({ ...emptyStore(), ...item });
     setSection('stores');
   };
   const submitStore = async event => {
@@ -174,7 +176,7 @@ export default function Admin() {
   const tabs = [
     ['orders', L('الطلبات', 'Orders'), orders.length],
     ['products', L('المنتجات', 'Products'), activeProducts.length],
-    ['stores', L('الفروع ومواعيد العمل', 'Stores & hours'), stores.length],
+    ['stores', L('الفرع', 'Store'), stores.length],
   ];
   const statusLabel = status => ({
     pending: L('بانتظار الموافقة', 'Pending approval'), confirmed: L('تمت الموافقة', 'Approved'),
@@ -253,7 +255,6 @@ export default function Admin() {
         <h2>{editingProduct ? L('تعديل المنتج', 'Edit product') : L('إضافة منتج جديد', 'Add a product')}</h2>
         <form className="admin-form" onSubmit={submitProduct}>
           <div className="admin-form-grid">
-            <label>{L('كود المنتج SKU', 'SKU')}<input required value={product.sku} onChange={e => setProductField('sku', e.target.value)} /></label>
             <label>{L('اسم المنتج بالعربية', 'Arabic product name')}<input required value={product.name} onChange={e => setProductField('name', e.target.value)} /></label>
             <label>{L('الاسم بالإنجليزية', 'English name')}<input value={product.name_en} onChange={e => setProductField('name_en', e.target.value)} /></label>
             <label>{L('التصنيف', 'Category')}<select required value={product.category_id} onChange={e => setProductField('category_id', e.target.value)}><option value="">{L('اختر التصنيف', 'Choose category')}</option>{categories.map(c => <option key={c.id} value={c.id}>{en ? c.name_en : c.name_ar}</option>)}</select></label>
@@ -264,7 +265,10 @@ export default function Admin() {
             <label>{L('العيار', 'Karat')}<input type="number" min="1" value={product.karat} onChange={e => setProductField('karat', e.target.value)} /></label>
             <label>{L('الوزن بالجرام', 'Weight (g)')}<input type="number" min="0" step="0.01" value={product.weight_g} onChange={e => setProductField('weight_g', e.target.value)} /></label>
           </div>
-          <label>{L('الوصف التفصيلي', 'Description')}<textarea required rows="4" value={product.description} onChange={e => setProductField('description', e.target.value)} /></label>
+          <div className="admin-form-grid">
+            <label>{L('الوصف التفصيلي بالعربية', 'Arabic detailed description')}<textarea required rows="4" value={product.description} onChange={e => setProductField('description', e.target.value)} /></label>
+            <label>{L('الوصف التفصيلي بالإنجليزية (اختياري)', 'English detailed description (optional)')}<textarea rows="4" value={product.description_en} onChange={e => setProductField('description_en', e.target.value)} /></label>
+          </div>
           <label>{L('صور المنتج', 'Product images')}<input type="file" accept="image/png,image/jpeg,image/webp" multiple disabled={busy} onChange={e => { uploadImages([...e.target.files], uploaded => setProduct(current => ({ ...current, images: [...current.images, ...uploaded] }))); e.target.value = ''; }} /></label>
           <div className="admin-image-list">{product.images.map(image => <div key={image}><img src={image} alt="" /><button type="button" onClick={() => setProductField('images', product.images.filter(src => src !== image))}>{L('إزالة', 'Remove')}</button></div>)}</div>
           <div className="admin-checks">
@@ -287,23 +291,20 @@ export default function Admin() {
       </section>}
 
       {section === 'stores' && <section className="admin-content">
-        <h2>{editingStore ? L('تعديل بيانات الفرع', 'Edit store') : L('إضافة فرع ومواعيد العمل', 'Add a store and opening hours')}</h2>
+        <h2>{L('تعديل بيانات الفرع', 'Edit store')}</h2>
         <form className="admin-form" onSubmit={submitStore}>
           <div className="admin-form-grid">
             <label>{L('اسم الفرع', 'Store name')}<input required value={store.name} onChange={e => setStoreField('name', e.target.value)} /></label>
-            <label>{L('رقم الهاتف', 'Phone')}<input value={store.phone} onChange={e => setStoreField('phone', e.target.value)} /></label>
+            <label>{L('رقم الهاتف', 'Phone')}<input type="tel" inputMode="tel" dir="ltr" value={store.phone} onChange={e => setStoreField('phone', e.target.value)} pattern="01[0-9]{9}" minLength="11" maxLength="11" placeholder="01xxxxxxxxx" /></label>
             <label>{L('العنوان', 'Address')}<input required value={store.address} onChange={e => setStoreField('address', e.target.value)} /></label>
             <label>{L('رابط الموقع على الخريطة', 'Map location URL')}<input type="url" value={store.location_url} onChange={e => setStoreField('location_url', e.target.value)} placeholder="https://maps.google.com/…" /></label>
           </div>
-          <fieldset className="admin-hours"><legend>{L('مواعيد العمل (مثال: 10:00 - 22:00، اتركه فارغًا للإغلاق)', 'Opening hours (e.g. 10:00 - 22:00; leave blank when closed)')}</legend>
-            {DAYS.map(([key, ar, english]) => <label key={key}>{L(ar, english)}<input value={store.opening_hours[key] || ''} onChange={e => setStoreField('opening_hours', { ...store.opening_hours, [key]: e.target.value })} /></label>)}
-          </fieldset>
           <label>{L('صور الفرع', 'Store photos')}<input type="file" accept="image/png,image/jpeg,image/webp" multiple disabled={busy} onChange={e => { uploadImages([...e.target.files], uploaded => setStore(current => ({ ...current, images: [...current.images, ...uploaded] }))); e.target.value = ''; }} /></label>
           <div className="admin-image-list">{store.images.map(image => <div key={image}><img src={image} alt="" /><button type="button" onClick={() => setStoreField('images', store.images.filter(src => src !== image))}>{L('إزالة', 'Remove')}</button></div>)}</div>
-          <div className="admin-actions"><button className="btn dark" disabled={busy}>{L('حفظ بيانات الفرع', 'Save store details')}</button>{editingStore && <button type="button" className="btn line" onClick={() => { setStore(emptyStore()); setEditingStore(null); }}>{L('إلغاء التعديل', 'Cancel edit')}</button>}</div>
+          <div className="admin-actions"><button className="btn dark" disabled={busy}>{L('حفظ بيانات الفرع', 'Save store details')}</button></div>
         </form>
         <h2 className="admin-subhead">{L('الفروع الظاهرة للزوار', 'Stores visible to customers')}</h2>
-        <div className="admin-list">{visibleItems(stores, 'stores').map(item => <article key={item.id}>{item.images[0] && <img src={item.images[0]} alt="" />}<div><b>{item.name}</b><small>{item.address} · {item.phone}</small></div><button className="btn line" onClick={() => editStore(item)}>{L('تعديل', 'Edit')}</button><button className="admin-danger" onClick={() => deleteStore(item)}>{L('حذف', 'Delete')}</button></article>)}</div>
+        <div className="admin-list">{visibleItems(stores, 'stores').map(item => <article key={item.id}>{item.images[0] && <img src={item.images[0]} alt="" />}<div><b>{item.name}</b><small>{item.address} · {item.phone}</small></div><button className="btn line" onClick={() => editStore(item)}>{L('تعديل', 'Edit')}</button></article>)}</div>
         {moreItems(stores, 'stores')}
       </section>}
     </section>

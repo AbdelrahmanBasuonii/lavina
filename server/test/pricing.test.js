@@ -133,8 +133,10 @@ test('formula validation, ingots, missing gold prices and manual compatibility',
   const manual = await adminRequest('/api/admin/products', { method: 'POST', body: JSON.stringify(productBody({ price: 1234 })) });
   assert.equal(manual.status, 201);
   const manualDb = new Database(databasePath, { readonly: true });
-  const row = manualDb.prepare('SELECT price,pricing_mode,product_kind FROM products WHERE id=?').get((await manual.json()).id);
+  const manualId = (await manual.json()).id;
+  const row = manualDb.prepare('SELECT sku,price,pricing_mode,product_kind FROM products WHERE id=?').get(manualId);
   manualDb.close();
+  assert.match(row.sku, /^LV-\d{5}$/);
   assert.equal(row.price, 1234);
   assert.equal(row.pricing_mode, 'manual');
 });

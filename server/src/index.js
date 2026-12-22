@@ -74,9 +74,14 @@ const plainText = (max) => cleanText(max)
   .refine(value => !value.includes('<') && !value.includes('>'), 'يحتوي النص على رموز غير مسموحة');
 const nameText = (max) => plainText(max)
   .refine(value => /^[\p{L}\p{M}\s'.-]+$/u.test(value), 'يحتوي النص على رموز غير مسموحة');
-const phoneText = z.string().trim().min(8, 'رقم الهاتف غير صحيح')
-  .transform(value => value.replace(/[\s-]/g, ''))
-  .refine(value => /^\+?\d{8,15}$/.test(value), 'رقم الهاتف غير صحيح');
+const phoneText = z.string().trim()
+  .transform(value => value.replace(/[\s()-]/g, ''))
+  .transform(value => {
+    if (value.startsWith('+20')) return `0${value.slice(3)}`;
+    if (value.startsWith('20') && /^20\d{10}$/.test(value)) return `0${value.slice(2)}`;
+    return value;
+  })
+  .refine(value => /^01\d{9}$/.test(value), 'رقم الهاتف يجب أن يتكون من 11 رقمًا ويبدأ بـ 01');
 const calendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'تاريخ الميلاد غير صالح')
   .refine((value) => {
     const [year, month, day] = value.split('-').map(Number);
@@ -496,8 +501,9 @@ app.patch('/api/admin/orders/:id', validId('id'), auth, staffOnly,
   });
 
 const productSchema = z.object({
-  sku: z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9._-]+$/),
+  sku: z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9._-]+$/).optional(),
   name: plainText(150).refine(value => value.length > 0, 'اسم المنتج مطلوب'), name_en: plainText(150).optional(), description: cleanText(5000).refine(value => value.length > 0, 'الوصف مطلوب'),
+  description_en: cleanText(5000).optional(),
   category_id: z.number().int(), item_type: z.enum(['ring', 'necklace', 'bracelet', 'earring', 'set', 'other']),
   karat: z.number().int().min(1).max(24).nullable().optional(),
   weight_g: z.number().positive().max(100000).nullable().optional(),
@@ -530,22 +536,35 @@ app.post('/api/admin/products', auth, staffOnly, validate(productSchema), (req, 
     if (!gold) return res.status(409).json({ error: 'سعر الدهب غير محدد لهذا العيار' });
     price = computePrice(b, gold.price_per_gram);
   }
-  const i = db.prepare(`INSERT INTO products (sku,name,name_en,description,category_id,item_type,karat,weight_g,price,discount_percent,stock,images,is_best_seller,is_new,is_active,product_kind,pricing_mode,making_type,making_value)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(b.sku, b.name, b.name_en ?? null, b.description, b.category_id, b.item_type,
-    b.karat ?? null, b.weight_g ?? null, price, b.discount_percent, b.stock, JSON.stringify(b.images), +b.is_best_seller, +b.is_new, +b.is_active,
-    b.product_kind, b.pricing_mode, b.making_type, b.making_value);
+  const createProduct = db.transaction(() => {
+    const { next_id } = db.prepare('SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM products').get();
+    let sequence = next_id;
+    let sku;
+    do {
+      sku = `LV-${String(sequence).padStart(5, '0')}`;
+      sequence += 1;
+    } while (db.prepare('SELECT 1 FROM products WHERE sku=?').get(sku));
+    return db.prepare(`INSERT INTO products (sku,name,name_en,description,description_en,category_id,item_type,karat,weight_g,price,discount_percent,stock,images,is_best_seller,is_new,is_active,product_kind,pricing_mode,making_type,making_value)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(sku, b.name, b.name_en ?? null, b.description, b.description_en?.trim() || null, b.category_id, b.item_type,
+      b.karat ?? null, b.weight_g ?? null, price, b.discount_percent, b.stock, JSON.stringify(b.images), +b.is_best_seller, +b.is_new, +b.is_active,
+      b.product_kind, b.pricing_mode, b.making_type, b.making_value);
+  });
+  const i = createProduct();
   res.status(201).json({ id: i.lastInsertRowid });
 });
 app.put('/api/admin/products/:id', validId('id'), auth, adminOnly, validate(productSchema), (req, res) => {
   const b = req.body;
+  const existing = db.prepare('SELECT sku FROM products WHERE id=?').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: 'المنتج غير موجود' });
+  const sku = b.sku ?? existing.sku;
   let price = b.price;
   if (b.pricing_mode === 'formula') {
     const gold = getCurrentGoldPrices()[b.karat];
     if (!gold) return res.status(409).json({ error: 'سعر الدهب غير محدد لهذا العيار' });
     price = computePrice(b, gold.price_per_gram);
   }
-  const result = db.prepare(`UPDATE products SET sku=?,name=?,name_en=?,description=?,category_id=?,item_type=?,karat=?,weight_g=?,price=?,discount_percent=?,stock=?,images=?,is_best_seller=?,is_new=?,is_active=?,product_kind=?,pricing_mode=?,making_type=?,making_value=? WHERE id=?`)
-    .run(b.sku, b.name, b.name_en ?? null, b.description, b.category_id, b.item_type, b.karat ?? null, b.weight_g ?? null,
+  const result = db.prepare(`UPDATE products SET sku=?,name=?,name_en=?,description=?,description_en=?,category_id=?,item_type=?,karat=?,weight_g=?,price=?,discount_percent=?,stock=?,images=?,is_best_seller=?,is_new=?,is_active=?,product_kind=?,pricing_mode=?,making_type=?,making_value=? WHERE id=?`)
+    .run(sku, b.name, b.name_en ?? null, b.description, b.description_en?.trim() || null, b.category_id, b.item_type, b.karat ?? null, b.weight_g ?? null,
       price, b.discount_percent, b.stock, JSON.stringify(b.images), +b.is_best_seller, +b.is_new, +b.is_active,
       b.product_kind, b.pricing_mode, b.making_type, b.making_value, req.params.id);
   if (!result.changes) return res.status(404).json({ error: 'المنتج غير موجود' });
@@ -585,8 +604,6 @@ const storeSchema = z.object({
       try { return ['http:', 'https:'].includes(new URL(value).protocol); } catch { return false; }
     }, 'رابط غير صالح'),
   images: z.array(imageValue).max(10).default([]),
-  opening_hours: z.record(z.string().max(30), plainText(60).or(z.literal('')))
-    .refine(value => Object.keys(value).length <= 14, 'عدد مفاتيح المواعيد غير صالح').default({}),
 });
 const shapeStore = store => ({
   ...store,
@@ -594,29 +611,28 @@ const shapeStore = store => ({
   image: publicAssetUrl(store.image),
   opening_hours: JSON.parse(store.opening_hours || '{}'),
 });
-app.get('/api/admin/stores', auth, adminOnly, (_req, res) =>
-  res.json(db.prepare('SELECT * FROM stores ORDER BY id').all().map(shapeStore)));
+app.get('/api/admin/stores', auth, adminOnly, (_req, res) => {
+  const store = db.prepare('SELECT * FROM stores ORDER BY id LIMIT 1').get();
+  res.json(store ? [shapeStore(store)] : []);
+});
 app.post('/api/admin/stores', auth, adminOnly, validate(storeSchema), (req, res) => {
-  const b = req.body;
-  const result = db.prepare(`INSERT INTO stores (name,address,phone,images,image,location_url,opening_hours)
-    VALUES (?,?,?,?,?,?,?)`).run(b.name, b.address, b.phone ?? '', JSON.stringify(b.images),
-    b.images[0] ?? '', b.location_url ?? '', JSON.stringify(b.opening_hours));
-  res.status(201).json({ id: result.lastInsertRowid });
+  return res.status(409).json({ error: 'يسمح بفرع واحد فقط' });
 });
 app.put('/api/admin/stores/:id', validId('id'), auth, adminOnly, validate(storeSchema), (req, res) => {
   const b = req.body;
-  const result = db.prepare(`UPDATE stores SET name=?,address=?,phone=?,images=?,image=?,location_url=?,opening_hours=?
+  const result = db.prepare(`UPDATE stores SET name=?,address=?,phone=?,images=?,image=?,location_url=?
     WHERE id=?`).run(b.name, b.address, b.phone ?? '', JSON.stringify(b.images), b.images[0] ?? '',
-    b.location_url ?? '', JSON.stringify(b.opening_hours), req.params.id);
+    b.location_url ?? '', req.params.id);
   if (!result.changes) return res.status(404).json({ error: 'الفرع غير موجود' });
   res.json({ ok: true });
 });
 app.delete('/api/admin/stores/:id', validId('id'), auth, adminOnly, (req, res) => {
-  const result = db.prepare('DELETE FROM stores WHERE id=?').run(req.params.id);
-  if (!result.changes) return res.status(404).json({ error: 'الفرع غير موجود' });
-  res.json({ ok: true });
+  return res.status(409).json({ error: 'لا يمكن حذف الفرع الوحيد' });
 });
-app.get('/api/stores', (_req, res) => res.json(db.prepare('SELECT * FROM stores').all().map(shapeStore)));
+app.get('/api/stores', (_req, res) => {
+  const store = db.prepare('SELECT * FROM stores ORDER BY id LIMIT 1').get();
+  res.json(store ? [shapeStore(store)] : []);
+});
 
 app.use((_req, res) => res.status(404).json({ error: 'غير موجود' }));
 app.use((error, _req, res, next) => {

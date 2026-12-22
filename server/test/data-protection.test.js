@@ -106,7 +106,7 @@ test('user PII is encrypted at rest and plaintext is returned', async () => {
   const me = await fetch(`${baseUrl}/api/me`, { headers: { authorization: `Bearer ${body.token}` } });
   assert.equal(me.status, 200);
   const meBody = await me.json();
-  assert.equal(meBody.phone, '+201012345678');
+  assert.equal(meBody.phone, '01012345678');
   assert.equal(meBody.birth_date, '1990-01-02');
 });
 
@@ -138,7 +138,7 @@ test('order shipping PII is encrypted at rest and returned plaintext', async () 
   assert.equal(plainOrder.ship_governorate, 'القاهرة');
   assert.equal(plainOrder.ship_city, 'مدينة نصر');
   assert.equal(plainOrder.ship_street, 'شارع التجربة');
-  assert.equal(plainOrder.ship_phone, '+201012345678');
+  assert.equal(plainOrder.ship_phone, '01012345678');
 
   const adminLogin = await login(adminEmail, adminPassword);
   const adminToken = (await adminLogin.json()).token;

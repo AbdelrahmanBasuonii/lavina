@@ -42,7 +42,7 @@ export default function Auth() {
     if (tab === 'register' && f.password !== confirm) return setErr(t('كلمتا المرور غير متطابقتين', language));
     setBusy(true);
     try {
-      const body = tab === 'login' ? { email: f.email, password: f.password } : { ...f, phone: '+20' + String(f.phone || '').replace(/^0/, '') };
+      const body = tab === 'login' ? { email: f.email, password: f.password } : { ...f, phone: String(f.phone || '').replace(/[\s()-]/g, '') };
       const { token, user } = await api(`/auth/${tab}`, { method: 'POST', body });
       login(token, user); nav(location.state?.from || '/');
     } catch (ex) { setErr(t(ex.message, language)); } finally { setBusy(false); }
@@ -51,7 +51,7 @@ export default function Auth() {
   const submitProfile = async (e) => {
     e.preventDefault(); setErr(''); setBusy(true);
     try {
-      const phone = `+20${String(profile.phone).replace(/^0/, '')}`;
+      const phone = String(profile.phone).replace(/[\s()-]/g, '');
       const updatedUser = await api('/me', {
         method: 'PUT',
         token,
@@ -83,9 +83,9 @@ export default function Auth() {
         <form onSubmit={submitProfile}>
           <Field label={language === 'ar' ? 'رقم الهاتف*' : 'Phone number*'}>
             <div className="phone">
-              <input inputMode="tel" dir="ltr" placeholder="10xxxxxxxx" value={profile.phone}
-                onChange={setProfileField('phone')} autoComplete="tel-national" required minLength={8} />
-              <span>🇪🇬 +20</span>
+              <input inputMode="tel" dir="ltr" placeholder="01xxxxxxxxx" value={profile.phone}
+                onChange={setProfileField('phone')} autoComplete="tel-national" required pattern="01[0-9]{9}" minLength={11} maxLength={11} />
+              <span>🇪🇬</span>
             </div>
           </Field>
           <Field label={language === 'ar' ? 'تاريخ الميلاد (اختياري)' : 'Birth date (optional)'}>
@@ -177,7 +177,7 @@ export default function Auth() {
             <Field label={t('الاسم الأخير', language)}><input required onChange={set('last_name')} autoComplete="family-name" /></Field>
           </div>
           <Field label={t('تاريخ الميلاد', language)}><input type="date" onChange={set('birth_date')} /></Field>
-          <Field label={t('رقم الهاتف', language)}><div className="phone"><input inputMode="tel" dir="ltr" placeholder="10xxxxxxxx" onChange={set('phone')} autoComplete="tel-national" /><span>🇪🇬 +20</span></div></Field>
+          <Field label={t('رقم الهاتف', language)}><div className="phone"><input inputMode="tel" dir="ltr" placeholder="01xxxxxxxxx" onChange={set('phone')} autoComplete="tel-national" required pattern="01[0-9]{9}" minLength={11} maxLength={11} /><span>🇪🇬</span></div></Field>
         </>}
         <Field label={t('البريد الإلكتروني', language)}><input type="email" dir="ltr" placeholder="jane@gmail.com" required onChange={set('email')} autoComplete="email" /></Field>
         <Field label={t('الرقم السري', language)}><input type="password" dir="ltr" required minLength={tab === 'register' ? 8 : undefined} onChange={set('password')} autoComplete={tab === 'login' ? 'current-password' : 'new-password'} /></Field>
