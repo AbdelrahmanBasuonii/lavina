@@ -115,7 +115,9 @@ test('order shipping PII is encrypted at rest and returned plaintext', async () 
   assert.equal(loginResponse.status, 200);
   const { token } = await loginResponse.json();
   const productsResponse = await fetch(`${baseUrl}/api/products`);
-  const [product] = await productsResponse.json();
+  const products = await productsResponse.json();
+  const product = products.find(item => item.karat == null);
+  assert.ok(product, 'expected a product that does not require a gold price');
 
   const orderResponse = await fetch(`${baseUrl}/api/orders`, {
     method: 'POST',
@@ -187,7 +189,7 @@ test('migration dry-run, backup apply, and idempotency', () => {
 
 test('missing and invalid encryption keys fail closed', async () => {
   for (const encryptionEnv of [{}, { ENCRYPTION_KEY: 'short' }]) {
-    const childEnv = { ...env, PORT: '0', ...encryptionEnv };
+    const childEnv = { ...env, PORT: '0', DOTENV_CONFIG_PATH: path.join(tempDir, 'missing.env'), ...encryptionEnv };
     delete childEnv.ENCRYPTION_KEY;
     if (encryptionEnv.ENCRYPTION_KEY) childEnv.ENCRYPTION_KEY = encryptionEnv.ENCRYPTION_KEY;
     const child = spawn(process.execPath, ['src/index.js'], { cwd: serverDir, env: childEnv, stdio: 'pipe' });

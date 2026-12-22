@@ -12,7 +12,7 @@ Lavina is a bilingual Arabic/English jewelry e-commerce website built with React
 - Search suggestions and related product matching, with support for approximate spelling.
 - New-arrival, best-seller, category carousel, and product-type sections.
 - Shopping cart and wishlist.
-- Customer registration, email/password sign-in, Google sign-in, and account details.
+- Customer registration, email/password sign-in, Google sign-in, and account management for names, phone number, profile photo, and password (password changes require the current password).
 - Google accounts can complete their phone number and optional birth date before checkout.
 - Checkout with delivery governorate, city, street address, phone number, and one of three payment choices: Fawry, InstaPay, or cash on delivery.
 - Order history in the customer account, including order status, date, payment method, line items, and total. Orders remain associated with the customer account after sign-out.
@@ -119,12 +119,13 @@ All endpoints are served by the Express API under `/api`. Endpoints that require
 
 | Area | Routes | Access |
 |---|---|---|
-| Authentication | `POST /auth/register`, `POST /auth/login`, `POST /auth/google`, `GET /me`, `PUT /me` | Public for register/login/Google login; authenticated for profile access and updates |
+| Authentication | `POST /auth/register`, `POST /auth/login`, `POST /auth/google`, `GET /me`, `PUT /me`, `POST /me/avatar` | Public for register/login/Google login; authenticated for profile access, updates, and photo uploads |
 | Catalog | `GET /categories`, `GET /products`, `GET /products/:id` | Public |
 | Wishlist | `GET /wishlist`, `PUT /wishlist/:productId`, `DELETE /wishlist/:productId` | Authenticated |
 | Customer orders | `POST /orders`, `GET /orders` | Authenticated |
 | Admin orders | `GET /admin/orders`, `PATCH /admin/orders/:id` | Admin |
 | Admin products | `GET /admin/products`, `POST /admin/products`, `PUT /admin/products/:id`, `DELETE /admin/products/:id` | Admin |
+| Admin gold prices | `GET /admin/gold-prices`, `POST /admin/gold-prices` | Admin |
 | Admin uploads | `POST /admin/uploads` | Admin |
 | Admin stores | `GET /admin/stores`, `POST /admin/stores`, `PUT /admin/stores/:id`, `DELETE /admin/stores/:id` | Admin |
 | Storefront locations | `GET /stores` | Public |
@@ -149,6 +150,9 @@ Main tables:
 | `order_items` | Product/price/quantity snapshots for each order line |
 | `wishlist` | Customer-to-product saved items |
 | `stores` | Branch contact information, images, map links, and opening hours |
+| `gold_prices` | Gold price per gram by karat, update history, and admin attribution |
+
+Gold jewelry in karats 18, 21, and 24 is priced from the latest `gold_prices` entry for its karat. The admin enters the making charge per gram on each product; product prices and order totals are calculated server-side. Silver and other non-gold products retain manually entered prices.
 
 Order statuses are `pending`, `confirmed`, `shipped`, `delivered`, `cancelled`, and `returned`. Pending orders start in admin review. Rejecting/cancelling an order restores its ordered quantities to product stock.
 

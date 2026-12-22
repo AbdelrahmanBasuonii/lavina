@@ -76,6 +76,85 @@ const login = async (email, password) => fetch(`${baseUrl}/api/auth/login`, {
   body: JSON.stringify({ email, password }),
 });
 
+test('registration accepts male and female titles', async () => {
+  for (const [title, phone, email] of [
+    ['male', '01012345671', 'male@lavina.test'],
+    ['female', '01012345672', 'female@lavina.test'],
+  ]) {
+    const response = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        title, first_name: 'Test', last_name: 'User', phone, email,
+        password: 'StrongGender!2026',
+      }),
+    });
+    assert.equal(response.status, 201);
+    const { user } = await response.json();
+    assert.equal(user.title, title);
+  }
+});
+
+test('users can update profile details and change password only with the current password', async () => {
+  const registerResponse = await fetch(`${baseUrl}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      first_name: 'Profile', last_name: 'User', phone: '01012345678',
+      email: 'profile@lavina.test', password: 'InitialProfile!2026',
+    }),
+  });
+  assert.equal(registerResponse.status, 201);
+  const { token } = await registerResponse.json();
+  const headers = { 'content-type': 'application/json', authorization: `Bearer ${token}` };
+
+  const rejectedChange = await fetch(`${baseUrl}/api/me`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({ current_password: 'wrong-password', new_password: 'UpdatedProfile!2026' }),
+  });
+  assert.equal(rejectedChange.status, 401);
+
+  const profileChange = await fetch(`${baseUrl}/api/me`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({
+      first_name: 'Updated', last_name: 'Account', phone: '01012345679',
+      current_password: 'InitialProfile!2026', new_password: 'UpdatedProfile!2026',
+    }),
+  });
+  assert.equal(profileChange.status, 200);
+  const updatedUser = await profileChange.json();
+  assert.equal(updatedUser.first_name, 'Updated');
+  assert.equal(updatedUser.last_name, 'Account');
+  assert.equal(updatedUser.phone, '01012345679');
+  assert.equal('password_hash' in updatedUser, false);
+
+  const newPasswordLogin = await login('profile@lavina.test', 'UpdatedProfile!2026');
+  assert.equal(newPasswordLogin.status, 200);
+});
+
+test('users can upload a profile photo', async () => {
+  const registerResponse = await fetch(`${baseUrl}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      first_name: 'Photo', last_name: 'User', phone: '01012345677',
+      email: 'photo@lavina.test', password: 'PhotoProfile!2026',
+    }),
+  });
+  assert.equal(registerResponse.status, 201);
+  const { token } = await registerResponse.json();
+  const response = await fetch(`${baseUrl}/api/me/avatar`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify({ data: 'data:image/png;base64,aGVsbG8=' }),
+  });
+  assert.equal(response.status, 201);
+  const user = await response.json();
+  assert.match(user.avatar_url, /^\/uploads\/[A-Za-z0-9._-]+\.png$/);
+});
+
 test('duplicate stock is rejected after merging duplicate cart items', async () => {
   const loginResponse = await login(adminEmail, adminPassword);
   assert.equal(loginResponse.status, 200);

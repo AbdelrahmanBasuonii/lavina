@@ -141,14 +141,24 @@ test('formula validation, ingots, missing gold prices and manual compatibility',
   assert.equal(row.pricing_mode, 'manual');
 });
 
-test('gold prices recalculate formula products, update history and use cached order prices', async () => {
+test('gold prices drive gold product prices, update history and determine order totals', async () => {
   const gold21 = await adminRequest('/api/admin/gold-prices', { method: 'POST', body: JSON.stringify({ prices: { 21: 4000 } }) });
   assert.equal(gold21.status, 201);
   assert.equal((await gold21.json()).recalculated_products >= 0, true);
 
-  const formula21 = await adminRequest('/api/admin/products', { method: 'POST', body: JSON.stringify(productBody({ sku: 'LV-FORMULA-21', pricing_mode: 'formula', karat: 21, weight_g: 5, making_type: 'per_gram', making_value: 150 })) });
+  const automaticGold = productBody({ sku: 'LV-AUTO-21', karat: 21, weight_g: 5, making_value: 150 });
+  delete automaticGold.price;
+  const formula21 = await adminRequest('/api/admin/products', { method: 'POST', body: JSON.stringify(automaticGold) });
   assert.equal(formula21.status, 201);
   const formulaId = (await formula21.json()).id;
+  const automaticGold2 = productBody({ sku: 'LV-AUTO-21-B', karat: 21, weight_g: 3, making_value: 25 });
+  delete automaticGold2.price;
+  const formula22 = await adminRequest('/api/admin/products', { method: 'POST', body: JSON.stringify(automaticGold2) });
+  assert.equal(formula22.status, 201);
+  const formulaId2 = (await formula22.json()).id;
+  const manualProduct = await adminRequest('/api/admin/products', { method: 'POST', body: JSON.stringify(productBody({ price: 777 })) });
+  assert.equal(manualProduct.status, 201);
+  const manualId = (await manualProduct.json()).id;
 
   const history = await adminRequest('/api/admin/gold-prices');
   assert.equal(history.status, 200);
@@ -161,6 +171,7 @@ test('gold prices recalculate formula products, update history and use cached or
 
   const publicProduct = await fetch(`${baseUrl}/api/products/${formulaId}`);
   const publicBody = await publicProduct.json();
+  assert.equal(publicBody.price, 21750);
   assert.equal(publicBody.pricing_mode, undefined);
   assert.equal(publicBody.making_type, undefined);
   assert.equal(publicBody.making_value, undefined);
@@ -168,6 +179,11 @@ test('gold prices recalculate formula products, update history and use cached or
   const adminProducts = await adminRequest('/api/admin/products');
   const rows = await adminProducts.json();
   assert.ok(rows.some(row => row.id === formulaId && row.pricing_mode === 'formula'));
+  assert.ok(rows.some(row => row.id === formulaId2 && row.price === 12675 && row.making_type === 'per_gram'));
+  assert.ok(rows.some(row => row.id === manualId && row.price === 777 && row.pricing_mode === 'manual'));
+  const staleCache = new Database(databasePath);
+  staleCache.prepare('UPDATE products SET price=1 WHERE id=?').run(formulaId);
+  staleCache.close();
 
   const register = await fetch(`${baseUrl}/api/auth/register`, {
     method: 'POST', headers: { 'content-type': 'application/json' },

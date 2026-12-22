@@ -10,7 +10,7 @@ const paymentOptions = [
 ];
 
 export default function Checkout() {
-  const { token, user, cart, cartTotal, setCart, language } = useStore();
+  const { token, user, cart, cartTotal, setCart, cartPriceError, refreshCartPrices, language } = useStore();
   const en = language === 'en';
   const L = (ar, english) => en ? english : ar;
   const [address, setAddress] = useState({
@@ -45,6 +45,15 @@ export default function Checkout() {
     setError('');
     setBusy(true);
     try {
+      const refreshed = await refreshCartPrices();
+      if (!refreshed.ok) {
+        setError(L('تعذر تحديث أسعار السلة. تحقق من الاتصال وحاول مرة أخرى.', 'Could not refresh cart prices. Check your connection and try again.'));
+        return;
+      }
+      if (refreshed.updated) {
+        setError(L('تم تحديث سعر منتج في السلة. راجع الإجمالي ثم اضغط تأكيد مرة أخرى.', 'A cart item price was updated. Review the total and confirm again.'));
+        return;
+      }
       const result = await api('/orders', {
         method: 'POST',
         token,
@@ -100,8 +109,8 @@ export default function Checkout() {
             </li>
           ))}</ul>
           <div className="checkout-total"><strong>{L('الإجمالي', 'Total')}</strong><b>{egp(cartTotal)}</b></div>
-          {error && <p className="error" role="alert">{error}</p>}
-          <button className="btn dark full" disabled={busy}>
+          {(error || cartPriceError) && <p className="error" role="alert">{error || L('تعذر تحديث أسعار السلة. تحقق من الاتصال وحاول مرة أخرى.', 'Could not refresh cart prices. Check your connection and try again.')}</p>}
+          <button className="btn dark full" disabled={busy || cartPriceError}>
             {busy ? L('جارٍ إرسال الطلب…', 'Submitting order…') : L('تأكيد وإرسال الطلب', 'Confirm and submit order')}
           </button>
         </aside>

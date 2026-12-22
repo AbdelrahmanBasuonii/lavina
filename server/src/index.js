@@ -15,6 +15,9 @@ import { db } from './db.js';
 import { encryptField, encryptFields, decryptFields } from './crypto.js';
 import { computePrice, getCurrentGoldPrices, recalcFormulaProducts } from './pricing.js';
 
+const GOLD_KARATS = [18, 21, 24];
+recalcFormulaProducts(GOLD_KARATS);
+
 const app = express();
 app.disable('x-powered-by');
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
@@ -102,7 +105,7 @@ const sign = (u) => jwt.sign({ id: u.id, role: u.role }, SECRET, { expiresIn: '7
 const publicUser = (user) => {
   if (!user) return user;
   const { password_hash, ...u } = user;
-  return decryptFields(u, ['phone', 'birth_date', 'wedding_date']);
+  return { ...decryptFields(u, ['phone', 'birth_date', 'wedding_date']), avatar_url: publicAssetUrl(u.avatar_url) };
 };
 const auth = (req, res, next) => {
   const h = req.headers.authorization?.split(' ')[1];
@@ -131,10 +134,18 @@ const validId = (param) => (req, res, next) => {
 };
 const shapeProduct = (p) => {
   const { pricing_mode, making_type, making_value, ...publicProduct } = p;
+  const goldRate = p.product_kind === 'jewelry' && GOLD_KARATS.includes(p.karat)
+    && Number.isFinite(p.weight_g) && p.weight_g > 0
+    ? getCurrentGoldPrices()[p.karat]
+    : null;
+  const price = goldRate
+    ? computePrice({ ...p, making_type: 'per_gram' }, goldRate.price_per_gram)
+    : p.price;
   return {
     ...publicProduct,
+    price,
     images: JSON.parse(p.images).map(publicAssetUrl),
-    final_price: Math.round(p.price * (100 - p.discount_percent)) / 100,
+    final_price: Math.round(price * (100 - p.discount_percent)) / 100,
   };
 };
 const shapeAdminProduct = (p) => ({
@@ -224,7 +235,9 @@ const commonPasswords = new Set([
   'qwerty1', '1q2w3e4r', '11223344', '87654321', 'lavina123', 'abcdefgh',
 ]);
 const registerSchema = z.object({
-  title: nameText(20).optional(),
+  title: z.enum(['male', 'female', 'السيد', 'السيدة', 'الآنسة'])
+    .transform(value => ({ 'السيد': 'male', 'السيدة': 'female', 'الآنسة': 'female' }[value] || value))
+    .optional(),
   first_name: nameText(60).refine(value => value.length > 0, 'الاسم الأول مطلوب'),
   last_name: nameText(60).refine(value => value.length > 0, 'الاسم الأخير مطلوب'),
   birth_date: birthDate.optional(),
@@ -289,18 +302,71 @@ app.post('/api/auth/google', googleLimiter, async (req, res) => {
 });
 app.get('/api/me', auth, (req, res) =>
   res.json(publicUser(db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id))));
-app.put('/api/me', auth,
-  validate(z.object({
-    phone: phoneText,
-    birth_date: birthDate.nullable().optional(),
-  })),
-  (req, res) => {
-    db.prepare('UPDATE users SET phone=?, birth_date=? WHERE id=?')
-      .run(encryptField(req.body.phone), encryptField(req.body.birth_date || null), req.user.id);
-    const user = db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
-    if (!user) return res.status(404).json({ error: 'الحساب غير موجود' });
-    res.json(publicUser(user));
-  });
+const profileSchema = z.object({
+  first_name: nameText(60).refine(value => value.length > 0, 'الاسم الأول مطلوب').optional(),
+  last_name: nameText(60).refine(value => value.length > 0, 'الاسم الأخير مطلوب').optional(),
+  phone: phoneText.optional(),
+  birth_date: birthDate.nullable().optional(),
+  current_password: z.string().min(1).max(128).optional(),
+  new_password: z.string().min(8, 'كلمة المرور 8 أحرف على الأقل').max(128)
+    .refine(value => !commonPasswords.has(value.toLowerCase()), 'كلمة المرور شائعة وسهلة التخمين، اختر كلمة أقوى')
+    .optional(),
+}).superRefine((value, ctx) => {
+  if (Boolean(value.current_password) !== Boolean(value.new_password)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['new_password'], message: 'أدخل كلمة المرور الحالية والجديدة' });
+  }
+});
+app.put('/api/me', auth, validate(profileSchema), (req, res) => {
+  const user = db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
+  if (!user) return res.status(404).json({ error: 'الحساب غير موجود' });
+  const b = req.body;
+  if (b.new_password && !bcrypt.compareSync(b.current_password, user.password_hash))
+    return res.status(401).json({ error: 'كلمة المرور الحالية غير صحيحة' });
+  const existingPhone = decryptFields({ phone: user.phone }, ['phone']).phone;
+  if (b.new_password && (b.new_password.toLowerCase() === user.email.toLowerCase()
+    || b.new_password.toLowerCase() === existingPhone.toLowerCase()
+    || (b.phone && b.new_password.toLowerCase() === b.phone.toLowerCase()))) {
+    return res.status(400).json({ error: 'كلمة المرور شائعة وسهلة التخمين، اختر كلمة أقوى' });
+  }
+
+  const updates = [];
+  const values = [];
+  for (const field of ['first_name', 'last_name']) {
+    if (b[field] !== undefined) { updates.push(`${field}=?`); values.push(b[field]); }
+  }
+  if (b.phone !== undefined) { updates.push('phone=?'); values.push(encryptField(b.phone)); }
+  if (b.birth_date !== undefined) { updates.push('birth_date=?'); values.push(encryptField(b.birth_date || null)); }
+  if (b.new_password) { updates.push('password_hash=?'); values.push(bcrypt.hashSync(b.new_password, 10)); }
+  if (updates.length) db.prepare(`UPDATE users SET ${updates.join(',')} WHERE id=?`).run(...values, req.user.id);
+  res.json(publicUser(db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id)));
+});
+
+const saveImage = async data => {
+  const match = typeof data === 'string'
+    ? data.match(/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/)
+    : null;
+  if (!match) return { error: 'صيغة الصورة غير مدعومة' };
+  const buffer = Buffer.from(match[2], 'base64');
+  if (!buffer.length || buffer.length > 5 * 1024 * 1024)
+    return { error: 'حجم الصورة يجب ألا يتجاوز 5 ميجابايت' };
+  const extension = match[1] === 'jpeg' ? 'jpg' : match[1];
+  const filename = `${randomUUID()}.${extension}`;
+  await mkdir(uploadsDir, { recursive: true });
+  await writeFile(path.join(uploadsDir, filename), buffer, { flag: 'wx' });
+  return { path: `/uploads/${filename}` };
+};
+
+app.post('/api/me/avatar', auth, async (req, res) => {
+  let image;
+  try { image = await saveImage(req.body?.data); }
+  catch (error) {
+    console.error('Profile image upload failed:', error);
+    return res.status(500).json({ error: 'تعذر حفظ الصورة' });
+  }
+  if (image.error) return res.status(400).json({ error: image.error });
+  db.prepare('UPDATE users SET avatar_url=? WHERE id=?').run(image.path, req.user.id);
+  res.status(201).json(publicUser(db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id)));
+});
 
 // ---------- catalog ----------
 app.get('/api/categories', (_req, res) =>
@@ -375,6 +441,7 @@ const orderSchema = z.object({
 });
 app.post('/api/orders', auth, validate(orderSchema), (req, res) => {
   const b = req.body;
+  const currentGoldPrices = getCurrentGoldPrices();
   const tx = db.transaction(() => {
     const mergedItems = new Map();
     for (const it of b.items) {
@@ -385,7 +452,13 @@ app.post('/api/orders', auth, validate(orderSchema), (req, res) => {
       const p = db.prepare('SELECT * FROM products WHERE id=? AND is_active=1').get(productId);
       if (!p) throw new Error('منتج غير متاح');
       if (p.stock < quantity) throw new Error(`الكمية المطلوبة غير متوفرة: ${p.name}`);
-      const unit = Math.round(p.price * (100 - p.discount_percent)) / 100;
+      let currentPrice = p.price;
+      if (p.product_kind === 'jewelry' && GOLD_KARATS.includes(p.karat)) {
+        const gold = currentGoldPrices[p.karat];
+        if (!gold) throw new Error('سعر الذهب غير محدد لهذا العيار');
+        currentPrice = computePrice({ ...p, making_type: 'per_gram' }, gold.price_per_gram);
+      }
+      const unit = Math.round(currentPrice * (100 - p.discount_percent)) / 100;
       subtotal += unit * quantity;
       lines.push({ p, unit, qty: quantity });
     }
@@ -516,13 +589,15 @@ const productSchema = z.object({
   making_type: z.enum(['per_gram', 'fixed']).default('per_gram'),
   making_value: z.number().min(0).max(1000000).default(0),
 }).superRefine((value, ctx) => {
-  if (value.pricing_mode === 'manual' && value.price === undefined) {
+  const goldJewelry = value.product_kind === 'jewelry' && GOLD_KARATS.includes(value.karat);
+  if (!goldJewelry && value.pricing_mode === 'manual' && value.price === undefined) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['price'], message: 'السعر مطلوب' });
   }
   if (value.pricing_mode === 'formula' && value.product_kind === 'ingot') {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['pricing_mode'], message: 'السبائك تُسعَّر يدويًا فقط' });
   }
-  if (value.pricing_mode === 'formula' && (![18, 21, 24].includes(value.karat) || !value.weight_g || value.weight_g <= 0)) {
+  if ((goldJewelry || value.pricing_mode === 'formula')
+    && (!GOLD_KARATS.includes(value.karat) || !value.weight_g || value.weight_g <= 0)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['karat'], message: 'التسعير بالمعادلة يتطلب عيارًا (18 أو 21 أو 24) ووزنًا' });
   }
 });
@@ -530,11 +605,14 @@ app.get('/api/admin/products', auth, adminOnly, (_req, res) =>
   res.json(db.prepare(`${PRODUCT_SELECT} ORDER BY p.id DESC`).all().map(shapeAdminProduct)));
 app.post('/api/admin/products', auth, staffOnly, validate(productSchema), (req, res) => {
   const b = req.body;
+  const goldJewelry = b.product_kind === 'jewelry' && GOLD_KARATS.includes(b.karat);
+  const pricingMode = goldJewelry ? 'formula' : b.pricing_mode;
+  const makingType = goldJewelry ? 'per_gram' : b.making_type;
   let price = b.price;
-  if (b.pricing_mode === 'formula') {
+  if (pricingMode === 'formula') {
     const gold = getCurrentGoldPrices()[b.karat];
     if (!gold) return res.status(409).json({ error: 'سعر الدهب غير محدد لهذا العيار' });
-    price = computePrice(b, gold.price_per_gram);
+    price = computePrice({ ...b, making_type: makingType }, gold.price_per_gram);
   }
   const createProduct = db.transaction(() => {
     const { next_id } = db.prepare('SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM products').get();
@@ -547,7 +625,7 @@ app.post('/api/admin/products', auth, staffOnly, validate(productSchema), (req, 
     return db.prepare(`INSERT INTO products (sku,name,name_en,description,description_en,category_id,item_type,karat,weight_g,price,discount_percent,stock,images,is_best_seller,is_new,is_active,product_kind,pricing_mode,making_type,making_value)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(sku, b.name, b.name_en ?? null, b.description, b.description_en?.trim() || null, b.category_id, b.item_type,
       b.karat ?? null, b.weight_g ?? null, price, b.discount_percent, b.stock, JSON.stringify(b.images), +b.is_best_seller, +b.is_new, +b.is_active,
-      b.product_kind, b.pricing_mode, b.making_type, b.making_value);
+      b.product_kind, pricingMode, makingType, b.making_value);
   });
   const i = createProduct();
   res.status(201).json({ id: i.lastInsertRowid });
@@ -557,16 +635,19 @@ app.put('/api/admin/products/:id', validId('id'), auth, adminOnly, validate(prod
   const existing = db.prepare('SELECT sku FROM products WHERE id=?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'المنتج غير موجود' });
   const sku = b.sku ?? existing.sku;
+  const goldJewelry = b.product_kind === 'jewelry' && GOLD_KARATS.includes(b.karat);
+  const pricingMode = goldJewelry ? 'formula' : b.pricing_mode;
+  const makingType = goldJewelry ? 'per_gram' : b.making_type;
   let price = b.price;
-  if (b.pricing_mode === 'formula') {
+  if (pricingMode === 'formula') {
     const gold = getCurrentGoldPrices()[b.karat];
     if (!gold) return res.status(409).json({ error: 'سعر الدهب غير محدد لهذا العيار' });
-    price = computePrice(b, gold.price_per_gram);
+    price = computePrice({ ...b, making_type: makingType }, gold.price_per_gram);
   }
   const result = db.prepare(`UPDATE products SET sku=?,name=?,name_en=?,description=?,description_en=?,category_id=?,item_type=?,karat=?,weight_g=?,price=?,discount_percent=?,stock=?,images=?,is_best_seller=?,is_new=?,is_active=?,product_kind=?,pricing_mode=?,making_type=?,making_value=? WHERE id=?`)
     .run(sku, b.name, b.name_en ?? null, b.description, b.description_en?.trim() || null, b.category_id, b.item_type, b.karat ?? null, b.weight_g ?? null,
       price, b.discount_percent, b.stock, JSON.stringify(b.images), +b.is_best_seller, +b.is_new, +b.is_active,
-      b.product_kind, b.pricing_mode, b.making_type, b.making_value, req.params.id);
+      b.product_kind, pricingMode, makingType, b.making_value, req.params.id);
   if (!result.changes) return res.status(404).json({ error: 'المنتج غير موجود' });
   res.json({ ok: true });
 });
@@ -577,23 +658,15 @@ app.delete('/api/admin/products/:id', validId('id'), auth, adminOnly, (req, res)
 });
 
 app.post('/api/admin/uploads', auth, staffOnly, async (req, res) => {
-  const match = typeof req.body.data === 'string'
-    ? req.body.data.match(/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/)
-    : null;
-  if (!match) return res.status(400).json({ error: 'صيغة الصورة غير مدعومة' });
-  const buffer = Buffer.from(match[2], 'base64');
-  if (!buffer.length || buffer.length > 5 * 1024 * 1024)
-    return res.status(400).json({ error: 'حجم الصورة يجب ألا يتجاوز 5 ميجابايت' });
-  const extension = match[1] === 'jpeg' ? 'jpg' : match[1];
-  const filename = `${randomUUID()}.${extension}`;
+  let image;
   try {
-    await mkdir(uploadsDir, { recursive: true });
-    await writeFile(path.join(uploadsDir, filename), buffer, { flag: 'wx' });
+    image = await saveImage(req.body?.data);
   } catch (error) {
     console.error('Image upload failed:', error);
     return res.status(500).json({ error: 'تعذر حفظ الصورة' });
   }
-  res.status(201).json({ url: publicAssetUrl(`/uploads/${filename}`) });
+  if (image.error) return res.status(400).json({ error: image.error });
+  res.status(201).json({ url: publicAssetUrl(image.path) });
 });
 
 const storeSchema = z.object({

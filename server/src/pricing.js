@@ -32,17 +32,16 @@ export const recalcFormulaProducts = (karats) => {
   if (!Array.isArray(karats) || !karats.length) return 0;
   const current = getCurrentGoldPrices();
   let updated = 0;
-  const update = db.prepare(`UPDATE products SET price=?
-    WHERE pricing_mode='formula' AND karat=? AND is_active IN (0,1)`);
   for (const karat of karats) {
     const gold = current[karat];
-    if (!gold) continue;
     const rows = db.prepare(`SELECT id,weight_g,karat,making_type,making_value
-      FROM products WHERE pricing_mode='formula' AND karat=?`).all(karat);
+      FROM products WHERE product_kind='jewelry' AND karat=?`).all(karat);
     for (const row of rows) {
+      db.prepare(`UPDATE products SET pricing_mode='formula',making_type='per_gram' WHERE id=?`).run(row.id);
+      if (!gold) continue;
       if (!Number.isFinite(row.weight_g) || row.weight_g <= 0) continue;
-      const price = computePrice(row, gold.price_per_gram);
-      updated += update.run(price, karat).changes;
+      const price = computePrice({ ...row, making_type: 'per_gram' }, gold.price_per_gram);
+      updated += db.prepare('UPDATE products SET price=? WHERE id=?').run(price, row.id).changes;
     }
   }
   return updated;

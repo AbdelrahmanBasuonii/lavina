@@ -10,19 +10,39 @@ function Field({ label, children }) {
   return <label className="field"><span>{label}</span>{children}</label>;
 }
 
+const readFile = file => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result);
+  reader.onerror = () => reject(new Error('تعذر قراءة الصورة'));
+  reader.readAsDataURL(file);
+});
+
 export default function Auth() {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const tab = params.get('tab') === 'register' ? 'register' : 'login';
   const { login, user, logout, language, token } = useStore();
   const nav = useNavigate();
-  const [f, setF] = useState({ title: 'السيد', newsletter: true });
+  const [f, setF] = useState({ title: 'male', newsletter: true });
   const [confirm, setConfirm] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [orders, setOrders] = useState([]);
   const [ordersError, setOrdersError] = useState('');
-  const [profile, setProfile] = useState({ phone: '', birth_date: user?.birth_date || '' });
+  const [profile, setProfile] = useState({
+    first_name: user?.first_name || '',
+    last_name: user?.last_name || '',
+    phone: user?.phone || '',
+    birth_date: user?.birth_date || '',
+  });
+  const [passwordForm, setPasswordForm] = useState({ current_password: '', new_password: '', confirm_password: '' });
+  const [profileError, setProfileError] = useState('');
+  const [profileMessage, setProfileMessage] = useState('');
+  const [passwordError, setPasswordError] = useState('');
+  const [passwordMessage, setPasswordMessage] = useState('');
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editSection, setEditSection] = useState(null);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const setProfileField = key => event => setProfile(current => ({ ...current, [key]: event.target.value }));
   const needsProfile = Boolean(user && !user.phone?.trim());
@@ -49,17 +69,65 @@ export default function Auth() {
   };
 
   const submitProfile = async (e) => {
-    e.preventDefault(); setErr(''); setBusy(true);
+    e.preventDefault(); setErr(''); setProfileError(''); setProfileMessage(''); setBusy(true);
     try {
       const phone = String(profile.phone).replace(/[\s()-]/g, '');
       const updatedUser = await api('/me', {
         method: 'PUT',
         token,
-        body: { phone, birth_date: profile.birth_date || null },
+        body: {
+          first_name: profile.first_name,
+          last_name: profile.last_name,
+          phone,
+          birth_date: profile.birth_date || null,
+        },
       });
       login(token, updatedUser);
-      nav(location.state?.from || (params.get('from') === 'checkout' ? '/checkout' : '/'));
-    } catch (ex) { setErr(t(ex.message, language)); } finally { setBusy(false); }
+      setProfile({ first_name: updatedUser.first_name, last_name: updatedUser.last_name, phone: updatedUser.phone, birth_date: updatedUser.birth_date || '' });
+      if (needsProfile) nav(location.state?.from || (params.get('from') === 'checkout' ? '/checkout' : '/'));
+      else setProfileMessage(language === 'ar' ? 'تم تحديث بيانات الحساب.' : 'Account details updated.');
+    } catch (ex) {
+      if (needsProfile) setErr(t(ex.message, language));
+      else setProfileError(t(ex.message, language));
+    } finally { setBusy(false); }
+  };
+
+  const uploadAvatar = async event => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setProfileError(language === 'ar' ? 'حجم الصورة يجب ألا يتجاوز 5 ميجابايت' : 'Image size must not exceed 5 MB');
+      return;
+    }
+    setAvatarBusy(true); setProfileError(''); setProfileMessage('');
+    try {
+      const data = await readFile(file);
+      const updatedUser = await api('/me/avatar', { method: 'POST', token, body: { data } });
+      login(token, updatedUser);
+      setProfileMessage(language === 'ar' ? 'تم تحديث الصورة الشخصية.' : 'Profile photo updated.');
+    } catch (ex) { setProfileError(t(ex.message, language)); }
+    finally { setAvatarBusy(false); }
+  };
+
+  const submitPassword = async event => {
+    event.preventDefault(); setPasswordError(''); setPasswordMessage('');
+    if (passwordForm.new_password !== passwordForm.confirm_password) {
+      setPasswordError(t('كلمتا المرور غير متطابقتين', language));
+      return;
+    }
+    setBusy(true);
+    try {
+      const updatedUser = await api('/me', {
+        method: 'PUT',
+        token,
+        body: { current_password: passwordForm.current_password, new_password: passwordForm.new_password },
+      });
+      login(token, updatedUser);
+      setPasswordForm({ current_password: '', new_password: '', confirm_password: '' });
+      setPasswordMessage(language === 'ar' ? 'تم تغيير كلمة المرور.' : 'Password changed.');
+    } catch (ex) { setPasswordError(t(ex.message, language)); }
+    finally { setBusy(false); }
   };
 
   const handleGoogleSuccess = async ({ credential }) => {
@@ -81,6 +149,10 @@ export default function Auth() {
       <section className="auth">
         <h1>{language === 'ar' ? 'أكمل بياناتك' : 'Complete your profile'}</h1>
         <form onSubmit={submitProfile}>
+          <div className="two">
+            <Field label={t('الاسم الأول', language)}><input value={profile.first_name} onChange={setProfileField('first_name')} required maxLength={60} /></Field>
+            <Field label={t('الاسم الأخير', language)}><input value={profile.last_name} onChange={setProfileField('last_name')} required maxLength={60} /></Field>
+          </div>
           <Field label={language === 'ar' ? 'رقم الهاتف*' : 'Phone number*'}>
             <div className="phone">
               <input inputMode="tel" dir="ltr" placeholder="01xxxxxxxxx" value={profile.phone}
@@ -104,14 +176,98 @@ export default function Auth() {
     return (
       <section className="auth account-page">
         <div className="account-page-head">
-          <span className="account-avatar"><UserIcon /></span>
+          <span className="account-avatar">
+            {user.avatar_url ? <img src={user.avatar_url} alt={t('الصورة الشخصية', language)} /> : <UserIcon />}
+          </span>
           <div>
             <p className="account-kicker">{t('حسابي في لافينا', language)}</p>
             <h1>{language === 'ar' ? `أهلاً بك، ${user.first_name}` : `Welcome, ${user.first_name}`}</h1>
           </div>
         </div>
-        <h2>{t('تفاصيل حسابك', language)}</h2>
+        <div className="account-details-heading">
+          <h2>{t('تفاصيل حسابك', language)}</h2>
+          <button
+            type="button"
+            className="btn line account-edit-toggle"
+            aria-expanded={editOpen}
+            onClick={() => { setEditOpen(open => !open); setEditSection(null); }}
+          >{editOpen ? t('إغلاق التعديل', language) : t('تعديل', language)}</button>
+        </div>
         <AccountDetails user={user} language={language} />
+        {editOpen && <div className="account-edit-options" role="group" aria-label={language === 'ar' ? 'اختر ما تريد تعديله' : 'Choose what to edit'}>
+          {[
+            ['details', language === 'ar' ? 'بيانات الحساب' : 'Account details'],
+            ['photo', t('الصورة الشخصية', language)],
+            ['password', language === 'ar' ? 'كلمة المرور' : 'Password'],
+          ].map(([section, label]) => (
+            <button key={section} type="button" aria-pressed={editSection === section}
+              className="account-edit-option" onClick={() => {
+                setEditSection(section);
+                setProfileError('');
+                setProfileMessage('');
+                setPasswordError('');
+                setPasswordMessage('');
+              }}>{label}</button>
+          ))}
+        </div>}
+        {editOpen && editSection === 'details' && <section className="account-edit account-edit-panel" aria-label={language === 'ar' ? 'تعديل بيانات الحساب' : 'Edit account details'}>
+          <h2>{language === 'ar' ? 'تعديل بيانات الحساب' : 'Edit account details'}</h2>
+          <form onSubmit={submitProfile} noValidate>
+            <div className="two">
+              <Field label={`${t('الاسم الأول', language)}*`}>
+                <input value={profile.first_name} onChange={setProfileField('first_name')} autoComplete="given-name" required maxLength={60} />
+              </Field>
+              <Field label={`${t('الاسم الأخير', language)}*`}>
+                <input value={profile.last_name} onChange={setProfileField('last_name')} autoComplete="family-name" required maxLength={60} />
+              </Field>
+            </div>
+            <Field label={`${t('رقم الهاتف', language)}*`}>
+              <div className="phone">
+                <input inputMode="tel" dir="ltr" placeholder="01xxxxxxxxx" value={profile.phone}
+                  onChange={setProfileField('phone')} autoComplete="tel-national" required pattern="01[0-9]{9}" minLength={11} maxLength={11} />
+                <span>🇪🇬</span>
+              </div>
+            </Field>
+            <Field label={language === 'ar' ? 'تاريخ الميلاد' : 'Date of birth'}>
+              <input type="date" value={profile.birth_date} onChange={setProfileField('birth_date')} />
+            </Field>
+            {profileError && <p className="error" role="alert">{profileError}</p>}
+            {profileMessage && <p className="success" role="status">{profileMessage}</p>}
+            <button className="btn dark full" disabled={busy}>{busy ? t('جارٍ التنفيذ…', language) : language === 'ar' ? 'حفظ البيانات' : 'Save details'}</button>
+          </form>
+        </section>
+        }
+        {editOpen && editSection === 'photo' && <section className="account-edit account-edit-panel" aria-label={language === 'ar' ? 'تعديل الصورة الشخصية' : 'Edit profile photo'}>
+          <h2>{language === 'ar' ? 'تغيير الصورة الشخصية' : 'Change profile photo'}</h2>
+          <div className="account-photo">
+            <span className="field-label">{t('الصورة الشخصية', language)}</span>
+            <input type="file" accept="image/png,image/jpeg,image/webp" onChange={uploadAvatar} disabled={avatarBusy} />
+            {avatarBusy && <small>{t('جارٍ التنفيذ…', language)}</small>}
+          </div>
+          {profileError && <p className="error" role="alert">{profileError}</p>}
+          {profileMessage && <p className="success" role="status">{profileMessage}</p>}
+        </section>}
+        {editOpen && editSection === 'password' && <section className="account-edit account-edit-panel" aria-label={language === 'ar' ? 'تغيير كلمة المرور' : 'Change password'}>
+          <h2>{language === 'ar' ? 'تغيير كلمة المرور' : 'Change password'}</h2>
+          <form onSubmit={submitPassword} noValidate>
+            <Field label={language === 'ar' ? 'كلمة المرور الحالية' : 'Current password'}>
+              <input type="password" dir="ltr" autoComplete="current-password" required maxLength={128}
+                value={passwordForm.current_password} onChange={event => setPasswordForm(current => ({ ...current, current_password: event.target.value }))} />
+            </Field>
+            <Field label={language === 'ar' ? 'كلمة المرور الجديدة' : 'New password'}>
+              <input type="password" dir="ltr" autoComplete="new-password" required minLength={8} maxLength={128}
+                value={passwordForm.new_password} onChange={event => setPasswordForm(current => ({ ...current, new_password: event.target.value }))} />
+            </Field>
+            <Field label={t('تأكيد كلمة المرور', language)}>
+              <input type="password" dir="ltr" autoComplete="new-password" required minLength={8} maxLength={128}
+                value={passwordForm.confirm_password} onChange={event => setPasswordForm(current => ({ ...current, confirm_password: event.target.value }))} />
+            </Field>
+            {passwordError && <p className="error" role="alert">{t(passwordError, language)}</p>}
+            {passwordMessage && <p className="success" role="status">{passwordMessage}</p>}
+            <button className="btn dark full" disabled={busy}>{busy ? t('جارٍ التنفيذ…', language) : language === 'ar' ? 'تغيير كلمة المرور' : 'Change password'}</button>
+          </form>
+        </section>
+        }
         <section className="account-orders">
           <h2>{language === 'ar' ? 'طلباتي' : 'My orders'}</h2>
           {ordersError && <p className="error" role="alert">{t(ordersError, language)}</p>}
@@ -171,7 +327,7 @@ export default function Auth() {
       </div>}
       <form onSubmit={submit} noValidate>
         {tab === 'register' && <>
-          <Field label={t('الصفة*', language)}><select value={f.title} onChange={set('title')}><option value="السيد">{t('السيد', language)}</option><option value="السيدة">{t('السيدة', language)}</option><option value="الآنسة">{t('الآنسة', language)}</option></select></Field>
+          <Field label={t('الصفة*', language)}><select value={f.title} onChange={set('title')}><option value="male">{t('رجل', language)}</option><option value="female">{t('امرأة', language)}</option></select></Field>
           <div className="two">
             <Field label={t('الاسم الأول', language)}><input required onChange={set('first_name')} autoComplete="given-name" /></Field>
             <Field label={t('الاسم الأخير', language)}><input required onChange={set('last_name')} autoComplete="family-name" /></Field>

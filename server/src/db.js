@@ -25,3 +25,4 @@ ensureColumn('products', 'description_en', 'TEXT');
 ensureColumn('stores', 'images', `TEXT NOT NULL DEFAULT '[]'`);
 ensureColumn('stores', 'location_url', 'TEXT');
 ensureColumn('stores', 'opening_hours', `TEXT NOT NULL DEFAULT '{}'`);
+ensureColumn('users', 'avatar_url', 'TEXT');

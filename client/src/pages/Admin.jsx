@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { api } from '../api.js';
 import { useStore } from '../store.jsx';
+import { computeFormulaPrice, validateGoldPrices } from '../utils/adminForms.js';
 
 const emptyProduct = () => ({
   sku: '', name: '', name_en: '', description: '', description_en: '', category_id: '',
@@ -28,6 +29,9 @@ export default function Admin() {
   const [products, setProducts] = useState([]);
   const [stores, setStores] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [currentGoldPrices, setCurrentGoldPrices] = useState({});
+  const [goldPriceHistory, setGoldPriceHistory] = useState([]);
+  const [goldPriceInputs, setGoldPriceInputs] = useState({ '18': '', '21': '', '24': '' });
   const [product, setProduct] = useState(emptyProduct);
   const [store, setStore] = useState(emptyStore);
   const [editingProduct, setEditingProduct] = useState(null);
@@ -41,6 +45,16 @@ export default function Admin() {
   });
   const activeProducts = products.filter(item => item.is_active);
   const hiddenProducts = products.filter(item => !item.is_active);
+  const isGoldProduct = product.product_kind === 'jewelry' && [18, 21, 24].includes(Number(product.karat));
+  const selectedGoldPrice = currentGoldPrices[String(product.karat)]?.price_per_gram;
+  const calculatedGoldPrice = isGoldProduct && selectedGoldPrice && Number(product.weight_g) > 0
+    ? computeFormulaPrice({
+      weight_g: product.weight_g,
+      karat: product.karat,
+      making_type: 'per_gram',
+      making_value: product.making_value,
+    }, selectedGoldPrice)
+    : null;
   const visibleItems = (items, key) => items.slice(0, visibleCounts[key]);
   const moreItems = (items, key) => (
     <div className="admin-more">
@@ -56,12 +70,18 @@ export default function Admin() {
   const loadData = async () => {
     setError('');
     try {
-      const [orderRows, productRows, storeRows, categoryRows] = await Promise.all([
+      const [orderRows, productRows, storeRows, categoryRows, goldPriceData] = await Promise.all([
         api('/admin/orders', { token }), api('/admin/products', { token }),
-        api('/admin/stores', { token }), api('/categories'),
+        api('/admin/stores', { token }), api('/categories'), api('/admin/gold-prices', { token }),
       ]);
       setOrders(orderRows); setProducts(productRows);
       setStores(storeRows); setCategories(categoryRows);
+      setCurrentGoldPrices(goldPriceData.current);
+      setGoldPriceHistory(goldPriceData.history);
+      setGoldPriceInputs(Object.fromEntries(
+        ['18', '21', '24'].map(karat => [karat, goldPriceData.current[karat]?.price_per_gram == null
+          ? '' : String(goldPriceData.current[karat].price_per_gram)]),
+      ));
       if (!editingStore && storeRows[0]) {
         setEditingStore(storeRows[0].id);
         setStore({ ...emptyStore(), ...storeRows[0] });
@@ -100,14 +120,48 @@ export default function Admin() {
       category_id: Number(productFields.category_id),
       karat: productFields.karat === '' ? null : Number(productFields.karat),
       weight_g: productFields.weight_g === '' ? null : Number(productFields.weight_g),
-      price: Number(productFields.price), discount_percent: Number(productFields.discount_percent),
+      pricing_mode: isGoldProduct ? 'formula' : 'manual',
+      making_type: isGoldProduct ? 'per_gram' : productFields.making_type,
+      making_value: Number(productFields.making_value),
+      discount_percent: Number(productFields.discount_percent),
       stock: Number(productFields.stock),
     };
+    if (isGoldProduct) delete body.price;
+    else body.price = Number(productFields.price);
     try {
       if (editingProduct) await api(`/admin/products/${editingProduct}`, { method: 'PUT', token, body });
       else await api('/admin/products', { method: 'POST', token, body });
       setProduct(emptyProduct()); setEditingProduct(null);
       notifySuccess(L('تم حفظ المنتج بنجاح.', 'Product saved successfully.'));
+      await loadData();
+    } catch (ex) { notifyError(ex); }
+    finally { setBusy(false); }
+  };
+
+  const submitGoldPrices = async event => {
+    event.preventDefault();
+    const validation = validateGoldPrices(goldPriceInputs, currentGoldPrices);
+    if (validation.error) return notifyError(new Error(validation.error));
+
+    const largeChange = validation.changes.some(change => (
+      change.percent != null && Math.abs(change.percent) > 15
+    ));
+    const confirmed = !largeChange || window.confirm(L(
+      'تغيير سعر الجرام يتجاوز 15%. هل تريد المتابعة وتحديث أسعار منتجات الذهب؟',
+      'The gold price change exceeds 15%. Continue and update gold product prices?',
+    ));
+    if (!confirmed) return;
+
+    setBusy(true);
+    try {
+      const result = await api('/admin/gold-prices', {
+        method: 'POST', token,
+        body: { prices: validation.prices, ...(largeChange ? { confirm_large_change: true } : {}) },
+      });
+      notifySuccess(L(
+        `تم حفظ أسعار الذهب وتحديث ${result.recalculated_products} منتج.`,
+        `Gold prices saved; ${result.recalculated_products} products updated.`,
+      ));
       await loadData();
     } catch (ex) { notifyError(ex); }
     finally { setBusy(false); }
@@ -176,6 +230,7 @@ export default function Admin() {
   const tabs = [
     ['orders', L('الطلبات', 'Orders'), orders.length],
     ['products', L('المنتجات', 'Products'), activeProducts.length],
+    ['gold-prices', L('أسعار الذهب', 'Gold prices'), 3],
     ['stores', L('الفرع', 'Store'), stores.length],
   ];
   const statusLabel = status => ({
@@ -251,6 +306,32 @@ export default function Admin() {
         {moreItems(orders, 'orders')}
       </section>}
 
+      {section === 'gold-prices' && <section className="admin-content">
+        <h2>{L('أسعار الذهب للجرام', 'Gold price per gram')}</h2>
+        <p>{L('يُحسب سعر منتجات الذهب تلقائيًا من سعر العيار والوزن ومصنعية الجرام.', 'Gold product prices are calculated from the karat rate, weight, and per-gram making charge.')}</p>
+        <form className="admin-form" onSubmit={submitGoldPrices}>
+          <div className="admin-form-grid">
+            {['18', '21', '24'].map(karat => (
+              <label key={karat}>{L(`سعر جرام عيار ${karat}`, `Karat ${karat} price per gram`)}
+                <input type="number" min="0.01" max="1000000" step="0.01" required
+                  value={goldPriceInputs[karat]}
+                  onChange={event => setGoldPriceInputs(current => ({ ...current, [karat]: event.target.value }))} />
+                {currentGoldPrices[karat] && <small>{L('السعر الحالي:', 'Current price:')} {Number(currentGoldPrices[karat].price_per_gram).toLocaleString()} EGP</small>}
+              </label>
+            ))}
+          </div>
+          <div className="admin-actions"><button className="btn dark" disabled={busy}>{busy ? L('جارٍ الحفظ…', 'Saving…') : L('حفظ أسعار الذهب', 'Save gold prices')}</button></div>
+        </form>
+        {!!goldPriceHistory.length && <>
+          <h3 className="admin-subhead">{L('سجل تحديث الأسعار', 'Price update history')}</h3>
+          <div className="admin-list">{goldPriceHistory.map(row => <article key={row.id}>
+            <div><b>{row.karat} {L('قيراط', 'karat')} · {Number(row.price_per_gram).toLocaleString()} EGP / g</b>
+              <small>{new Date(`${row.effective_at.replace(' ', 'T')}Z`).toLocaleString(en ? 'en-US' : 'ar-EG')}
+                {row.updated_by ? ` · ${row.updated_by}` : ''}</small></div>
+          </article>)}</div>
+        </>}
+      </section>}
+
       {section === 'products' && <section className="admin-content">
         <h2>{editingProduct ? L('تعديل المنتج', 'Edit product') : L('إضافة منتج جديد', 'Add a product')}</h2>
         <form className="admin-form" onSubmit={submitProduct}>
@@ -259,11 +340,21 @@ export default function Admin() {
             <label>{L('الاسم بالإنجليزية', 'English name')}<input value={product.name_en} onChange={e => setProductField('name_en', e.target.value)} /></label>
             <label>{L('التصنيف', 'Category')}<select required value={product.category_id} onChange={e => setProductField('category_id', e.target.value)}><option value="">{L('اختر التصنيف', 'Choose category')}</option>{categories.map(c => <option key={c.id} value={c.id}>{en ? c.name_en : c.name_ar}</option>)}</select></label>
             <label>{L('نوع القطعة', 'Item type')}<select value={product.item_type} onChange={e => setProductField('item_type', e.target.value)}>{[['ring','خاتم','Ring'],['necklace','سلسلة','Necklace'],['bracelet','إسورة','Bracelet'],['earring','أقراط','Earrings'],['set','طقم','Set'],['other','أخرى','Other']].map(([value,ar,english])=><option key={value} value={value}>{L(ar,english)}</option>)}</select></label>
-            <label>{L('السعر بالجنيه', 'Price (EGP)')}<input required type="number" min="0.01" step="0.01" value={product.price} onChange={e => setProductField('price', e.target.value)} /></label>
             <label>{L('الخصم %', 'Discount %')}<input type="number" min="0" max="90" value={product.discount_percent} onChange={e => setProductField('discount_percent', e.target.value)} /></label>
             <label>{L('المخزون', 'Stock')}<input type="number" min="0" value={product.stock} onChange={e => setProductField('stock', e.target.value)} /></label>
-            <label>{L('العيار', 'Karat')}<input type="number" min="1" value={product.karat} onChange={e => setProductField('karat', e.target.value)} /></label>
-            <label>{L('الوزن بالجرام', 'Weight (g)')}<input type="number" min="0" step="0.01" value={product.weight_g} onChange={e => setProductField('weight_g', e.target.value)} /></label>
+            <label>{L('العيار', 'Karat')}<select value={product.karat} onChange={e => setProductField('karat', e.target.value)}>
+              <option value="">{L('بدون عيار ذهب', 'No gold karat')}</option>
+              {[18, 21, 24].map(karat => <option key={karat} value={karat}>{karat}</option>)}
+            </select></label>
+            <label>{L('الوزن بالجرام', 'Weight (g)')}<input type="number" min="0.01" step="0.01" required={isGoldProduct} value={product.weight_g} onChange={e => setProductField('weight_g', e.target.value)} /></label>
+            {isGoldProduct ? <>
+              <label>{L('مصنعية الجرام بالجنيه', 'Making charge per gram (EGP)')}<input required type="number" min="0" max="1000000" step="0.01" value={product.making_value} onChange={e => setProductField('making_value', e.target.value)} /></label>
+              <p className="admin-price-preview">
+                {calculatedGoldPrice == null
+                  ? L('سجّل سعر هذا العيار وأدخل الوزن لحساب السعر.', 'Set this karat price and enter the weight to calculate the product price.')
+                  : `${L('السعر المحسوب:', 'Calculated price:')} ${calculatedGoldPrice.toLocaleString()} EGP`}
+              </p>
+            </> : <label>{L('السعر بالجنيه', 'Price (EGP)')}<input required type="number" min="0.01" step="0.01" value={product.price} onChange={e => setProductField('price', e.target.value)} /></label>}
           </div>
           <div className="admin-form-grid">
             <label>{L('الوصف التفصيلي بالعربية', 'Arabic detailed description')}<textarea required rows="4" value={product.description} onChange={e => setProductField('description', e.target.value)} /></label>

@@ -7,7 +7,7 @@ import AccountDetails from './AccountDetails.jsx';
 import { productName, t } from '../i18n.js';
 
 export default function Drawers() {
-  const { drawer, setDrawer, cart, setQty, cartTotal, user, logout, language, toggleLanguage } = useStore();
+  const { drawer, setDrawer, cart, setQty, cartTotal, cartPriceError, user, logout, language, toggleLanguage } = useStore();
   const nav = useNavigate();
   const close = () => setDrawer(null);
   const go = (to) => { close(); nav(to); };
@@ -40,7 +40,9 @@ export default function Drawers() {
 
         {drawer === 'account' && (
           <div className="account-drawer">
-            <User />
+            <div className="account-drawer-avatar">
+              {user?.avatar_url ? <img src={user.avatar_url} alt={t('الصورة الشخصية', language)} /> : <User />}
+            </div>
             {user ? <>
               <h3>{language === 'ar' ? `مرحبا، ${user.first_name}` : `Hello, ${user.first_name}`}</h3>
               <AccountDetails user={user} language={language} />
@@ -59,6 +61,7 @@ export default function Drawers() {
         {drawer === 'cart' && (
           <div className="cart">
             <h3>{t('سلة التسوق', language)}</h3>
+            {cartPriceError && <p className="error" role="alert">{t('تعذر تحديث أسعار السلة. تحقق من الاتصال وحاول مرة أخرى.', language)}</p>}
             {cart.length === 0 ? <p className="empty">{t('السلة فارغة. ابدأ بإضافة قطعة تعجبك.', language)}</p> : <>
               <ul>
                 {cart.map(({ product: p, quantity }) => (
@@ -77,7 +80,7 @@ export default function Drawers() {
                 ))}
               </ul>
               <div className="total"><span>{t('الإجمالي (التوصيل مجاني)', language)}</span><b>{egp(cartTotal)}</b></div>
-              <button className="btn dark full" onClick={() => go('/checkout')}>
+              <button className="btn dark full" disabled={cartPriceError} onClick={() => go('/checkout')}>
                 {user ? t('إتمام الشراء', language) : t('سجل الدخول لإتمام الشراء', language)}
               </button>
             </>}
